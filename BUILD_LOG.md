@@ -32,3 +32,11 @@
   - Gate 1 demands an assertion failure on the base repo, so a shared prelude is prepended to every test_task.py: `require(obj, "name")` asserts that a not-yet-implemented attribute exists, `must_run(fn, ...)` turns unexpected exceptions into `pytest.fail`. The generator adds it automatically; LLM prompts tell the model to use it.
   - Difficulty is estimated (changed lines + extra files + extra shop modules touched by the tests), not requested from the LLM, so it works the same for both tracks.
   - Task id = `<track>-<module>-<category>-s<seed>`, deterministic.
+
+## Phase 5: 3-gate validator (MILESTONE: one task validated end to end)
+- Built: src/validators.py (Gate 1 base fails with an assertion failure, Gate 2 patch makes test_task.py pass, Gate 3 existing tests pass; each gate runs in its own fresh workspace), `validate` command, tests with one good task and broken ones (patch will not apply, test always passes, import error, syntax error, non-assertion error, infinite loop timeout, wrong solution, regression-breaking solution).
+- Test result: all pass. `python main.py validate --task results/candidates/a-pricing-new-helper-s42` prints gate1/2/3 PASS. All 14 mock Track A candidates pass the three gates.
+- Assumptions / notes:
+  - "Assertion failure" = junit failure message starting with `assert`, `AssertionError` or `Failed:` (pytest.fail / DID NOT RAISE). Any other exception type, any collection error and any timeout fails Gate 1.
+  - Gate 3 runs the repo's `tests/` directory (without test_task.py).
+  - `validate` accepts any folder with prompt.md, solution.patch, test_task.py (and bug.patch for Track B).

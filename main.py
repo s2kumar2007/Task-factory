@@ -8,6 +8,7 @@ from src.analyzer import analyze_repo
 from src.generator import estimate_difficulty, generate_track_a
 from src.llm import LLMClient
 from src.sandbox import Sandbox
+from src.validators import Validator, load_task_dir
 from src.schemas import ROOT, Settings, load_settings
 
 
@@ -64,6 +65,19 @@ def cmd_generate(args, settings: Settings) -> int:
     return 0
 
 
+def cmd_validate(args, settings: Settings) -> int:
+    task_dir = resolve(args.task) if not Path(args.task).exists() else Path(args.task).resolve()
+    task = load_task_dir(task_dir)
+    validator = Validator(resolve(settings.repo), make_sandbox(settings))
+    result = validator.run_gates(task)
+    for gate in result.gates:
+        print(f"  {gate.name:<7} {'PASS' if gate.passed else 'FAIL'}  ({gate.duration_sec:.1f}s)  {gate.detail.splitlines()[0]}")
+    if not result.passed:
+        print(f"\n{result.first_failure.detail}")
+    print(f"\n{task.task_id}: {'VALID' if result.passed else 'INVALID'}")
+    return 0 if result.passed else 1
+
+
 def not_ready(name: str):
     def run(args, settings: Settings) -> int:
         print(f"'{name}' is not implemented yet")
@@ -92,7 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 COMMANDS = {
     "analyze": cmd_analyze, "generate": cmd_generate,
-    "validate": not_ready("validate"), "eval": not_ready("eval"),
+    "validate": cmd_validate, "eval": not_ready("eval"),
     "report": not_ready("report"), "run-all": not_ready("run-all"),
 }
 
