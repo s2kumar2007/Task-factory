@@ -24,3 +24,11 @@
   - Extra modules beyond the listed folder structure (needed to keep files small and readable): src/mock_library.py (canned mock answers), later src/mutator.py (AST mutator), src/bank.py (task bank), src/pipeline.py (orchestration).
   - Real providers (Gemini/Groq/DeepSeek) are implemented with urllib and tested only against a fake transport: no API keys or outbound network are available here.
   - A module is excluded when tests/test_<module>.py fails in the baseline run.
+
+## Phase 4: Track A generator
+- Built: src/generator.py (planning of distinct module x category slots with a seeded shuffle, Track A prompts, strict bundle validation, test prelude with `require` / `must_run`, difficulty heuristic), src/mock_library.py (14 canned feature/edge-case specs across pricing, inventory, cart, users, orders; patches are computed with difflib from the real repo files), `generate` command (Track A only for now; candidates go to results/candidates/, not yet validated).
+- Test result: all tests pass; every mock patch applies cleanly with `git apply`; difficulty heuristic yields easy/medium/hard.
+- Assumptions / notes:
+  - Gate 1 demands an assertion failure on the base repo, so a shared prelude is prepended to every test_task.py: `require(obj, "name")` asserts that a not-yet-implemented attribute exists, `must_run(fn, ...)` turns unexpected exceptions into `pytest.fail`. The generator adds it automatically; LLM prompts tell the model to use it.
+  - Difficulty is estimated (changed lines + extra files + extra shop modules touched by the tests), not requested from the LLM, so it works the same for both tracks.
+  - Task id = `<track>-<module>-<category>-s<seed>`, deterministic.
