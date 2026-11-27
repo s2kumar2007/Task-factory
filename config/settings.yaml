@@ -1,0 +1,29 @@
+# coding-task-factory settings. Environment variables override the llm section:
+#   LLM_PROVIDER (mock|gemini|groq|deepseek), LLM_MODEL, GEMINI_API_KEY, GROQ_API_KEY, DEEPSEEK_API_KEY
+repo: repos/sample-shop-api
+tasks_dir: tasks
+results_dir: results
+logs_dir: logs
+seed: 42
+
+sandbox:
+  mode: auto            # docker | local | auto (auto = docker if daemon and image exist, else local)
+  image: coding-task-factory-sandbox
+  timeout_sec: 15
+  memory: 512m
+
+llm:
+  provider: mock
+  model: null
+
+generation:
+  n_per_track: 10
+  max_repair_attempts: 2
+
+validation:
+  flaky_runs: 3
+  mutation_count: 10
+  min_mutation_score: 0.5
+
+bank:
+  similarity_threshold: 0.8
