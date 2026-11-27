@@ -16,3 +16,11 @@
   - Docker could not be exercised here. The docker code path (`docker run --network none --memory 512m --user 1000:1000 ...`) is written and covered by a skipif test that runs wherever Docker + the image exist.
   - `sandbox: auto` (default) uses Docker only if the daemon is up and the image exists; otherwise local mode. Local mode still isolates: fresh temp copy, new network namespace via `unshare -rn` (verified: outbound connect fails), RLIMIT_AS 512 MB, 15 s timeout with process-group kill.
   - `git apply` runs on the host inside the temp copy (it only edits text; tests run inside the sandbox). Patches with absolute or `..` paths are rejected.
+
+## Phase 3: schemas, llm wrapper, repo analyzer
+- Built: src/schemas.py (strict Pydantic bundles, repo index, task metadata, settings), src/llm.py (mock/gemini/groq/deepseek behind one `LLMClient`; keys only from env), src/analyzer.py (AST index + baseline pytest + module exclusion), pytest runner (`run_pytest`, `parse_junit`) added to src/sandbox.py, src/mock_library.py stub.
+- Test result: all project tests pass (schemas, llm incl. HTTP providers with a fake transport, analyzer incl. a deliberately broken module being excluded).
+- Assumptions / notes:
+  - Extra modules beyond the listed folder structure (needed to keep files small and readable): src/mock_library.py (canned mock answers), later src/mutator.py (AST mutator), src/bank.py (task bank), src/pipeline.py (orchestration).
+  - Real providers (Gemini/Groq/DeepSeek) are implemented with urllib and tested only against a fake transport: no API keys or outbound network are available here.
+  - A module is excluded when tests/test_<module>.py fails in the baseline run.

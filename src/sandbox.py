@@ -260,3 +260,80 @@ def _parse_memory(value: str) -> int:
     if not match:
         raise ValueError(f"bad memory value: {value}")
     return int(match.group(1)) * {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}[match.group(2)]
+
+
+# ----------------------------------------------------------------------------- pytest runner
+@dataclass
+class TestIssue:
+    test_id: str
+    kind: str      # "failure" (test body failed) or "error" (collection/setup error)
+    message: str
+
+
+@dataclass
+class PytestResult:
+    returncode: int
+    timed_out: bool
+    passed: int
+    failed: int
+    errors: int
+    issues: List[TestIssue]
+    outcomes: Dict[str, str]     # test id -> passed|failed|error|skipped (used to compare runs)
+    stdout: str
+    stderr: str
+    duration_sec: float
+    mode: str
+
+    @property
+    def all_passed(self) -> bool:
+        return self.returncode == 0 and not self.timed_out and self.passed > 0
+
+    def signature(self) -> tuple:
+        """Comparable summary of a run (used by the flakiness check)."""
+        return (self.returncode, self.timed_out, tuple(sorted(self.outcomes.items())))
+
+    def tail(self, chars: int = 2500) -> str:
+        text = (self.stdout + ("\n" + self.stderr if self.stderr.strip() else "")).strip()
+        return text[-chars:]
+
+
+def parse_junit(xml_path: Path) -> tuple:
+    """Return (outcomes, issues) from a pytest junit xml file; empty if the file is missing."""
+    import xml.etree.ElementTree as ET
+
+    outcomes: Dict[str, str] = {}
+    issues: List[TestIssue] = []
+    if not xml_path.exists():
+        return outcomes, issues
+    for case in ET.parse(xml_path).getroot().iter("testcase"):
+        test_id = f"{case.get('classname', '')}::{case.get('name', '')}"
+        bad = case.find("failure")
+        err = case.find("error")
+        if bad is not None:
+            outcomes[test_id] = "failed"
+            issues.append(TestIssue(test_id, "failure", bad.get("message", "")))
+        elif err is not None:
+            outcomes[test_id] = "error"
+            issues.append(TestIssue(test_id, "error", err.get("message", "")))
+        elif case.find("skipped") is not None:
+            outcomes[test_id] = "skipped"
+        else:
+            outcomes[test_id] = "passed"
+    return outcomes, issues
+
+
+def run_pytest(box: Sandbox, workdir: Path, targets: Sequence[str] = (), timeout_sec: Optional[float] = None) -> PytestResult:
+    """Run pytest in the sandbox and summarise the result."""
+    junit = workdir / ".junit.xml"
+    junit.unlink(missing_ok=True)
+    cmd = ["python", "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider", "--junitxml=.junit.xml", *targets]
+    res = box.run_in_container(workdir, cmd, timeout_sec=timeout_sec)
+    outcomes, issues = parse_junit(junit)
+    junit.unlink(missing_ok=True)
+    values = list(outcomes.values())
+    return PytestResult(
+        returncode=res.returncode, timed_out=res.timed_out,
+        passed=values.count("passed"), failed=values.count("failed"), errors=values.count("error"),
+        issues=issues, outcomes=outcomes, stdout=res.stdout, stderr=res.stderr,
+        duration_sec=res.duration_sec, mode=res.mode,
+    )
