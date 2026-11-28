@@ -51,10 +51,11 @@ CATEGORIES_A: Dict[str, str] = {
     "cross-module-feature": "a small feature that needs coordinated edits in at least two modules",
 }
 
-SYSTEM_A = f"""You are a senior engineer who turns an existing Python repository into realistic coding tasks for evaluating AI models.
-Reply with ONE JSON object and nothing else, with exactly these string keys:
+SYSTEM_A = """You are a senior engineer who turns an existing Python repository into realistic coding tasks for evaluating AI models.
+Reply with ONE JSON object and nothing else, with these keys:
   "prompt_md":      the task description a developer would receive (Markdown).
-  "solution_patch": the reference solution as a unified git diff (`diff --git`, `---`, `+++`, `@@` hunks) that applies with `git apply` to the files shown.
+  "solution_files": (preferred) JSON object mapping each changed relative file path to its COMPLETE new file content, e.g. {"pkg/mod.py": "..."}.
+                    Alternatively, you may provide "solution_patch": a unified git diff (`diff --git`, `---`, `+++`, `@@` hunks) instead of "solution_files".
   "test_code":      pytest test functions (no imports of the harness helpers) that verify the task.
 Rules:
 - prompt_md must name the exact functions/classes/parameters, their signatures, return values and error behaviour, with a few concrete examples.
@@ -100,6 +101,53 @@ class Plan:
 def finalize_test_code(body: str) -> str:
     """Prepend the shared test helpers unless the model already defined them."""
     return body if "def require(" in body else TEST_PRELUDE + body.lstrip("\n")
+
+
+def validate_repo_relative_path(repo: Path, rel_path: str) -> str:
+    """Ensure `rel_path` stays inside `repo` and does not touch tests/."""
+    norm = rel_path.replace("\\", "/").strip()
+    if not norm or norm.startswith("/") or Path(norm).is_absolute() or ":" in norm.split("/")[0]:
+        raise LLMOutputError(f"forbidden path outside repo: {rel_path}")
+    parts = Path(norm).parts
+    if ".." in parts:
+        raise LLMOutputError(f"forbidden path traversal: {rel_path}")
+    repo_root = Path(repo).resolve()
+    target = (repo_root / norm).resolve()
+    if not target.is_relative_to(repo_root) or target == repo_root:
+        raise LLMOutputError(f"forbidden path outside repo: {rel_path}")
+    if parts[0] == "tests" or Path(norm).name in ("test_task.py", "conftest.py", "pytest.ini"):
+        raise LLMOutputError(f"forbidden path in tests/: {rel_path}")
+    return norm
+
+
+def files_to_patch(repo: Path, files: Dict[str, str]) -> str:
+    """Build a unified diff from {rel_path: new_content} using make_diff."""
+    repo = Path(repo).resolve()
+    diffs: List[str] = []
+    for raw_path, new_content in files.items():
+        norm = validate_repo_relative_path(repo, raw_path)
+        target = repo / norm
+        old_content = target.read_text(encoding="utf-8") if target.exists() else None
+        diff = make_diff(norm, old_content, new_content)
+        if diff:
+            diffs.append(diff)
+    patch = "".join(diffs)
+    if not patch.strip():
+        raise LLMOutputError("solution_files produced an empty patch")
+    return patch
+
+
+def resolve_solution_patch(repo: Path, bundle: TaskBundle) -> str:
+    """Return a unified diff from either bundle.solution_files (preferred) or bundle.solution_patch."""
+    if bundle.solution_files is not None:
+        return files_to_patch(repo, bundle.solution_files)
+    assert bundle.solution_patch is not None
+    paths = patch_paths(bundle.solution_patch)
+    if not paths:
+        raise LLMOutputError("solution_patch touches no files")
+    for p in paths:
+        validate_repo_relative_path(repo, p)
+    return bundle.solution_patch
 
 
 def make_task_id(track: str, slot: str, seed: int) -> str:
@@ -166,13 +214,14 @@ def generate_track_a(index: RepoIndex, llm: LLMClient, repo: Path, n: int, seed:
         try:
             raw = llm.complete_json("generate_a", SYSTEM_A, build_prompt_a(index, plan, repo, [p.slot for p in plans if p is not plan]), context)
             bundle: TaskBundle = validate_bundle(raw, TaskBundle)
+            solution_patch = resolve_solution_patch(repo, bundle)
         except (LLMOutputError, LLMError) as exc:
             outcomes.append(GenerationOutcome(task_id, "A", plan.category, plan.slot, None, str(exc)))
             continue
         candidate = Candidate(
             task_id=task_id, track="A", category=plan.category, slot=plan.slot,
-            target_files=patch_paths(bundle.solution_patch), prompt_md=bundle.prompt_md,
-            solution_patch=bundle.solution_patch, test_code=finalize_test_code(bundle.test_code), context=context,
+            target_files=patch_paths(solution_patch), prompt_md=bundle.prompt_md,
+            solution_patch=solution_patch, test_code=finalize_test_code(bundle.test_code), context=context,
         )
         outcomes.append(GenerationOutcome(task_id, "A", plan.category, plan.slot, candidate))
     return outcomes

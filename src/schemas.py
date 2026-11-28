@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 
 class Track(str, Enum):
@@ -29,18 +29,39 @@ class Strict(BaseModel):
 
 # ----------------------------------------------------------------------------- LLM bundles
 class TaskBundle(Strict):
-    """Track A: what the LLM must return."""
+    """Track A: what the LLM must return (either solution_patch or solution_files)."""
 
     prompt_md: str = Field(min_length=60)
-    solution_patch: str
+    solution_patch: Optional[str] = None
+    solution_files: Optional[Dict[str, str]] = None
     test_code: str
 
     @field_validator("solution_patch")
     @classmethod
-    def _looks_like_diff(cls, value: str) -> str:
+    def _looks_like_diff(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
         if not (re.search(r"^--- ", value, re.M) and re.search(r"^\+\+\+ ", value, re.M) and re.search(r"^@@ ", value, re.M)):
             raise ValueError("solution_patch must be a unified diff (needs ---, +++ and @@ lines)")
         return value
+
+    @field_validator("solution_files")
+    @classmethod
+    def _valid_solution_files(cls, value: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
+        if value is None:
+            return None
+        if not value:
+            raise ValueError("solution_files must not be empty")
+        for k in value:
+            if not isinstance(k, str) or not k.strip():
+                raise ValueError("solution_files keys must be non-empty relative paths")
+        return value
+
+    @model_validator(mode="after")
+    def _require_patch_or_files(self) -> "TaskBundle":
+        if self.solution_patch is None and self.solution_files is None:
+            raise ValueError("must provide either solution_patch or solution_files")
+        return self
 
     @field_validator("test_code")
     @classmethod

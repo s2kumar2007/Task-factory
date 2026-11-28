@@ -73,3 +73,75 @@ def test_bad_llm_json_becomes_error_outcome(index, monkeypatch):
     monkeypatch.setattr(MOCK.provider, "complete_json", lambda *a, **k: {"prompt_md": "too short"})
     outcomes = generate_track_a(index, MOCK, REPO, 2, 42)
     assert all(o.candidate is None and "schema validation failed" in o.error for o in outcomes)
+
+
+def test_solution_files_produces_patch_that_passes_gate2(index, monkeypatch):
+    from src.validators import Validator
+
+    old = (REPO / "shop" / "pricing.py").read_text(encoding="utf-8")
+    new = old.rstrip("\n") + "\n\ndef double_cents(x: int) -> int:\n    return x * 2\n"
+    reply = {
+        "prompt_md": "Implement `double_cents(x: int) -> int` in shop/pricing.py returning twice `x`.",
+        "solution_files": {"shop/pricing.py": new},
+        "test_code": (
+            "from shop import pricing\n\n"
+            "def test_double_cents():\n"
+            "    fn = require(pricing, 'double_cents')\n"
+            "    assert must_run(fn, 25) == 50\n"
+        ),
+    }
+    monkeypatch.setattr(MOCK.provider, "complete_json", lambda *a, **k: reply)
+    outcomes = generate_track_a(index, MOCK, REPO, 1, 42)
+    assert len(outcomes) == 1 and outcomes[0].candidate is not None
+    cand = outcomes[0].candidate
+    assert "diff --git a/shop/pricing.py b/shop/pricing.py" in cand.solution_patch
+    v = Validator(REPO, BOX)
+    assert v.gate1(cand).passed
+    assert v.gate2(cand).passed
+
+
+def test_malformed_diff_falls_back_or_is_rejected(index, monkeypatch):
+    bad_reply = {
+        "prompt_md": "Implement `double_cents(x: int) -> int` in shop/pricing.py returning twice `x`.",
+        "solution_patch": "not a unified diff at all",
+        "test_code": "def test_x():\n    assert True\n",
+    }
+    monkeypatch.setattr(MOCK.provider, "complete_json", lambda *a, **k: bad_reply)
+    outcomes = generate_track_a(index, MOCK, REPO, 1, 42)
+    assert outcomes[0].candidate is None and "solution_patch" in outcomes[0].error
+
+    old = (REPO / "shop" / "pricing.py").read_text(encoding="utf-8")
+    new = old.rstrip("\n") + "\n\ndef triple_cents(x: int) -> int:\n    return x * 3\n"
+    fallback_reply = {
+        "prompt_md": "Implement `triple_cents(x: int) -> int` in shop/pricing.py returning thrice `x`.",
+        "solution_patch": "--- a/shop/pricing.py\n+++ b/shop/pricing.py\n@@ -1,1 +1,1 @@\n-nonexistent\n+broken\n",
+        "solution_files": {"shop/pricing.py": new},
+        "test_code": "def test_triple_cents():\n    assert True\n",
+    }
+    monkeypatch.setattr(MOCK.provider, "complete_json", lambda *a, **k: fallback_reply)
+    outcomes = generate_track_a(index, MOCK, REPO, 1, 42)
+    assert outcomes[0].candidate is not None
+    assert "def triple_cents" in outcomes[0].candidate.solution_patch
+
+
+@pytest.mark.parametrize("bad_path", ["../evil.py", "/etc/passwd", "tests/test_evil.py"])
+def test_solution_files_rejects_outside_repo_and_tests_paths(index, monkeypatch, bad_path):
+    reply = {
+        "prompt_md": "Implement `helper()` in shop/pricing.py with deterministic output.",
+        "solution_files": {bad_path: "x = 1\n"},
+        "test_code": "def test_x():\n    assert True\n",
+    }
+    monkeypatch.setattr(MOCK.provider, "complete_json", lambda *a, **k: reply)
+    outcomes = generate_track_a(index, MOCK, REPO, 1, 42)
+    assert outcomes[0].candidate is None and "forbidden path" in outcomes[0].error
+
+
+def test_solution_patch_rejects_tests_path(index, monkeypatch):
+    reply = {
+        "prompt_md": "Implement `helper()` in shop/pricing.py with deterministic output.",
+        "solution_patch": "diff --git a/tests/test_pricing.py b/tests/test_pricing.py\n--- a/tests/test_pricing.py\n+++ b/tests/test_pricing.py\n@@ -1 +1,2 @@\n x = 1\n+y = 2\n",
+        "test_code": "def test_x():\n    assert True\n",
+    }
+    monkeypatch.setattr(MOCK.provider, "complete_json", lambda *a, **k: reply)
+    outcomes = generate_track_a(index, MOCK, REPO, 1, 42)
+    assert outcomes[0].candidate is None and "forbidden path" in outcomes[0].error

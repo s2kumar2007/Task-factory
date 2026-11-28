@@ -6,8 +6,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
-from src.generator import SYSTEM_A, SYSTEM_B, Candidate, finalize_test_code
+from src.generator import SYSTEM_A, SYSTEM_B, Candidate, finalize_test_code, resolve_solution_patch
 from src.llm import LLMClient, LLMError
+from src.sandbox import patch_paths
 from src.schemas import BugReportBundle, LLMOutputError, TaskBundle, validate_bundle
 from src.validators import ValidationResult, Validator
 
@@ -23,22 +24,31 @@ def build_repair_prompt(cand: Candidate, gate: str, error: str) -> str:
     previous = {"prompt_md": cand.prompt_md, "test_code": cand.test_code}
     if cand.track == "A":
         previous["solution_patch"] = cand.solution_patch
+        guidance = (
+            'Return a corrected JSON object. Prefer "solution_files": {"<path>": "<complete new file content>"} '
+            'instead of "solution_patch" (or provide a valid "solution_patch"). '
+            "Fix the problem named in the error; keep what was correct."
+        )
+    else:
+        guidance = "Return a corrected JSON object with the same keys. Fix the problem named in the error; keep what was correct."
     return (
         f"Your previous answer failed validation at {gate}.\n\nError output:\n{error[-2500:]}\n\n"
         f"Previous answer:\n{json.dumps(previous, indent=1)}\n\n"
-        "Return a corrected JSON object with the same keys. Fix the problem named in the error; keep what was correct."
+        f"{guidance}"
     )
 
 
-def request_repair(cand: Candidate, gate: str, error: str, llm: LLMClient, attempt: int) -> Candidate:
+def request_repair(cand: Candidate, gate: str, error: str, llm: LLMClient, attempt: int, repo: Optional[Path] = None) -> Candidate:
     """Ask the LLM for a corrected bundle. Raises LLMError / LLMOutputError if the reply is unusable."""
     context = {**cand.context, "attempt": attempt, "gate": gate, "error": error[:2000]}
     system = SYSTEM_A if cand.track == "A" else SYSTEM_B
     raw = llm.complete_json("repair", system, build_repair_prompt(cand, gate, error), context)
     if cand.track == "A":
         bundle = validate_bundle(raw, TaskBundle)
-        return replace(cand, prompt_md=bundle.prompt_md, solution_patch=bundle.solution_patch,
-                       test_code=finalize_test_code(bundle.test_code))
+        repo_path = repo or Path(str(cand.context.get("repo", ".")))
+        solution_patch = resolve_solution_patch(repo_path, bundle)
+        return replace(cand, prompt_md=bundle.prompt_md, solution_patch=solution_patch,
+                       target_files=patch_paths(solution_patch), test_code=finalize_test_code(bundle.test_code))
     bundle = validate_bundle(raw, BugReportBundle)   # Track B: the patch comes from the mutator and never changes
     return replace(cand, prompt_md=bundle.prompt_md, test_code=finalize_test_code(bundle.test_code))
 
@@ -62,7 +72,7 @@ def validate_with_repair(
         failure = result.first_failure
         record = {"task_id": cand.task_id, "track": cand.track, "attempt": attempts, "gate": failure.name, "error": failure.detail[:500]}
         try:
-            cand = request_repair(cand, failure.name, failure.detail, llm, attempts)
+            cand = request_repair(cand, failure.name, failure.detail, llm, attempts, repo=validator.repo)
         except (LLMError, LLMOutputError) as exc:
             log_repair(log_path, {**record, "outcome": "unusable_reply", "reply_error": str(exc)[:200]})
             continue

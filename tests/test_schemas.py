@@ -34,6 +34,15 @@ def test_bug_report_bundle():
     assert validate_bundle({"prompt_md": PROMPT, "test_code": TEST}, BugReportBundle).test_code == TEST
 
 
+def test_solution_files_bundle_accepted_and_neither_rejected():
+    bundle = validate_bundle({"prompt_md": PROMPT, "solution_files": {"a.py": "x = 2\n"}, "test_code": TEST})
+    assert bundle.solution_files == {"a.py": "x = 2\n"} and bundle.solution_patch is None
+    with pytest.raises(LLMOutputError):
+        validate_bundle({"prompt_md": PROMPT, "test_code": TEST})
+    with pytest.raises(LLMOutputError):
+        validate_bundle({"prompt_md": PROMPT, "solution_files": {}, "test_code": TEST})
+
+
 def test_parse_llm_json_handles_fences_and_prose():
     assert parse_llm_json('```json\n{"a": 1}\n```') == {"a": 1}
     assert parse_llm_json('Sure! Here it is: {"a": 1} hope that helps') == {"a": 1}

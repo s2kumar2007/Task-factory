@@ -46,10 +46,10 @@ class TaskBank:
         if target.exists():
             shutil.rmtree(target)       # same id = same task regenerated: overwrite, keep runs idempotent
         target.mkdir(parents=True)
-        (target / "prompt.md").write_text(cand.prompt_md if cand.prompt_md.endswith("\n") else cand.prompt_md + "\n")
-        (target / "solution.patch").write_text(cand.solution_patch if cand.solution_patch.endswith("\n") else cand.solution_patch + "\n")
-        (target / "test_task.py").write_text(cand.test_code)
+        (target / "prompt.md").write_text(cand.prompt_md if cand.prompt_md.endswith("\n") else cand.prompt_md + "\n", encoding="utf-8", newline="\n")
+        (target / "solution.patch").write_text(cand.solution_patch if cand.solution_patch.endswith("\n") else cand.solution_patch + "\n", encoding="utf-8", newline="\n")
+        (target / "test_task.py").write_text(cand.test_code, encoding="utf-8", newline="\n")
         if cand.setup_patch:
-            (target / "bug.patch").write_text(cand.setup_patch)
-        (target / "metadata.json").write_text(metadata.model_dump_json(indent=2) + "\n")
+            (target / "bug.patch").write_text(cand.setup_patch, encoding="utf-8", newline="\n")
+        (target / "metadata.json").write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n")
         return target

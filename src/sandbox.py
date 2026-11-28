@@ -10,7 +10,10 @@ import contextlib
 import difflib
 import os
 import re
-import resource
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None  # type: ignore[assignment]
 import shutil
 import signal
 import subprocess
@@ -182,7 +185,7 @@ class Sandbox:
             if path.startswith("/") or ".." in Path(path).parts:
                 return RunResult(1, "", f"unsafe path in patch: {path}", False, 0.0, self.mode)
         patch_file = workdir.parent / f"{uuid.uuid4().hex}.patch"
-        patch_file.write_text(patch_text if patch_text.endswith("\n") else patch_text + "\n")
+        patch_file.write_text(patch_text if patch_text.endswith("\n") else patch_text + "\n", encoding="utf-8", newline="\n")
         try:
             proc = subprocess.run(
                 ["git", "apply", "--whitespace=nowarn", str(patch_file)],
@@ -216,20 +219,28 @@ class Sandbox:
         limit = _parse_memory(self.memory)
 
         def set_limits() -> None:
-            resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+            if resource is not None:
+                resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
 
         start = time.monotonic()
-        proc = subprocess.Popen(
-            argv, cwd=workdir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, start_new_session=True, preexec_fn=set_limits,
+        popen_kwargs: dict = dict(
+            cwd=workdir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
+        if os.name != "nt":
+            popen_kwargs["start_new_session"] = True
+            if resource is not None:
+                popen_kwargs["preexec_fn"] = set_limits
+        proc = subprocess.Popen(argv, **popen_kwargs)
         timed_out = False
         try:
             out, err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(ProcessLookupError, OSError):
+                if os.name != "nt":
+                    os.killpg(proc.pid, signal.SIGKILL)
+                else:
+                    proc.kill()
             out, err = proc.communicate()
         return RunResult(
             124 if timed_out else proc.returncode, out or "", err or "", timed_out, time.monotonic() - start, "local"
