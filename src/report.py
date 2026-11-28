@@ -257,19 +257,43 @@ def build_report(results_dir: Path, tasks_dir: Path, logs_dir: Optional[Path] = 
             extra = " (bug origins: " + ", ".join(f"{k}={v}" for k, v in sorted(origins.items())) + ")"
         parts.append(f"<p>{label}: {len(sub)} tasks over {len({f for t in sub for f in t['target_files']})} distinct target files and {len({t['category'] for t in sub})} task types.{html.escape(extra)}</p>")
 
-    parts.append("<h2>3. Benchmark: Pass@1</h2>")
-    if evaluation:
-        parts.append(_img(results_dir / "pass_at_1.png", "Pass@1"))
-        parts.append(_table(
+    def _eval_table(subset: Dict[str, dict]) -> str:
+        return _table(
             ["Model", "Pass@1", *DIFFICULTIES, "Track A", "Track B", "Failure types"],
             [[html.escape(name), f"{s['pass_at_1']:.2f} ({s['passed']}/{s['n']})",
               *[f"{s['by_difficulty'][d]['pass_at_1']:.2f} ({s['by_difficulty'][d]['passed']}/{s['by_difficulty'][d]['n']})" if d in s["by_difficulty"] else "-" for d in DIFFICULTIES],
               *[f"{s['by_track'][t]['pass_at_1']:.2f}" if t in s["by_track"] else "-" for t in ("A", "B")],
-              html.escape(", ".join(f"{k}: {v}" for k, v in s["failure_types"].items()) or "none")] for name, s in evaluation["models"].items()]))
-        parts.append("<p><small>The mock-* models are simulations (they know the reference patch and succeed with a difficulty-dependent probability); "
-                     "they show that the benchmark separates strong from weak solvers. Use <code>--models groq:&lt;model&gt;,gemini:&lt;model&gt;</code> with API keys for real models.</small></p>")
+              html.escape(", ".join(f"{k}: {v}" for k, v in s["failure_types"].items()) or "none")] for name, s in subset.items()],
+        )
+
+    measured = evaluation.get("measured_difficulty", {}) if evaluation else {}
+    mock_models = {k: v for k, v in evaluation["models"].items() if k.startswith("mock")} if evaluation else {}
+    real_models = {k: v for k, v in evaluation["models"].items() if not k.startswith("mock")} if evaluation else {}
+
+    parts.append("<h2>3a. Mock provider results (offline harness check, not real model quality)</h2>")
+    if mock_models:
+        parts.append(f"<p><small>Chart &amp; table produced by simulated models: {html.escape(', '.join(sorted(mock_models)))}.</small></p>")
+        parts.append(_img(results_dir / "pass_at_1.png", "Pass@1 (mock)"))
+        parts.append(_eval_table(mock_models))
     else:
-        parts.append("<p>No evaluation yet. Run <code>python main.py eval</code>.</p>")
+        parts.append("<p>No mock-model evaluation recorded.</p>")
+
+    parts.append("<h2>3b. Real model results</h2>")
+    if real_models:
+        parts.append(f"<p><small>Evaluated real models: {html.escape(', '.join(sorted(real_models)))}.</small></p>")
+        parts.append(_eval_table(real_models))
+        if measured and tasks:
+            agree = sum(1 for t in tasks if measured.get(t["task_id"]) == t["difficulty"])
+            total_m = sum(1 for t in tasks if t["task_id"] in measured)
+            pct = f"{100 * agree / total_m:.0f}%" if total_m else "n/a"
+            parts.append(f"<p>Heuristic vs measured difficulty agreement: {agree}/{total_m} ({pct})</p>")
+            agree_rows = []
+            for h in DIFFICULTIES:
+                row_counts = [str(sum(1 for t in tasks if t["difficulty"] == h and measured.get(t["task_id"]) == m)) for m in DIFFICULTIES]
+                agree_rows.append([f"heuristic: {h}", *row_counts])
+            parts.append(_table(["Heuristic \\ Measured", *DIFFICULTIES], agree_rows))
+    else:
+        parts.append("<p>No real-model run yet. Run <code>python main.py eval --models groq:&lt;model&gt;,nvidia:&lt;model&gt;</code> with API keys.</p>")
 
     parts.append("<h2>4. Why candidates failed</h2>")
     if analysis["by_gate"]:
@@ -288,8 +312,9 @@ def build_report(results_dir: Path, tasks_dir: Path, logs_dir: Optional[Path] = 
 
     parts.append("<h2>5. Saved tasks</h2>")
     parts.append(_table(
-        ["Task", "Track", "Difficulty", "Type", "Files", "Mutation score", "Repairs", "Time (s)"],
-        [[html.escape(t["task_id"]), t["track"], t["difficulty"], html.escape(t["category"]), html.escape(", ".join(t["target_files"])),
+        ["Task", "Track", "Heuristic", "Measured", "Type", "Files", "Mutation score", "Repairs", "Time (s)"],
+        [[html.escape(t["task_id"]), t["track"], t["difficulty"], html.escape(measured.get(t["task_id"], "n/a")),
+          html.escape(t["category"]), html.escape(", ".join(t["target_files"])),
           "n/a" if t["validation"]["mutation_score"] is None else f"{t['validation']['mutation_score']:.2f}",
           str(t["validation"]["repair_attempts_used"]), f"{t['validation']['execution_time_sec']:.1f}"] for t in tasks]))
     parts.append("</body></html>")

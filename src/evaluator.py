@@ -97,6 +97,23 @@ def summarize(records: List[EvalRecord]) -> Dict[str, object]:
     return models
 
 
+def compute_measured_difficulty(records: List[EvalRecord]) -> Dict[str, str]:
+    """Compute measured difficulty per task across real (non-mock) evaluated models."""
+    real_models = sorted({r.model for r in records if not r.model.startswith("mock")})
+    if not real_models:
+        return {}
+    measured: Dict[str, str] = {}
+    for tid in sorted({r.task_id for r in records}):
+        solved = sum(1 for r in records if r.task_id == tid and not r.model.startswith("mock") and r.passed)
+        if solved == 0:
+            measured[tid] = "hard"
+        elif solved == len(real_models):
+            measured[tid] = "easy"
+        else:
+            measured[tid] = "medium"
+    return measured
+
+
 def evaluate(models: List[str], tasks_dir: Path, repo: Path, box: Sandbox, seed: int, results_dir: Path,
              echo: Callable[[str], None] = print) -> Dict[str, object]:
     task_dirs = TaskBank(tasks_dir).task_dirs()
@@ -108,7 +125,13 @@ def evaluate(models: List[str], tasks_dir: Path, repo: Path, box: Sandbox, seed:
         rows = [solve_task(client, d, repo, box, seed) for d in task_dirs]
         records += rows
         echo(f"  {client.name:<14} Pass@1 = {sum(r.passed for r in rows)}/{len(rows)}")
-    output = {"seed": seed, "n_tasks": len(task_dirs), "models": summarize(records), "records": [json.loads(r.model_dump_json()) for r in records]}
+    output = {
+        "seed": seed,
+        "n_tasks": len(task_dirs),
+        "models": summarize(records),
+        "measured_difficulty": compute_measured_difficulty(records),
+        "records": [json.loads(r.model_dump_json()) for r in records],
+    }
     results_dir.mkdir(parents=True, exist_ok=True)
     (results_dir / "eval.json").write_text(json.dumps(output, indent=2, sort_keys=True))
     return output
