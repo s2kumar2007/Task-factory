@@ -228,6 +228,22 @@ def test_track_b_llm_bug_injector_valid_and_invalid(index, monkeypatch):
     assert len(mock_out) == 1 and mock_out[0].candidate is not None and mock_out[0].candidate.bug_origin == "ast"
 
 
+def test_multifile_categories_and_difficulty(index):
+    from src.sandbox import make_diff
+
+    assert "refactor-with-behavior" in CATEGORIES_A
+    assert "cross-module-feature" in CATEGORIES_A
+    plan = Plan("pricing:refactor-with-behavior", "shop/pricing.py", "refactor-with-behavior", ["shop/orders.py", "shop/cart.py"])
+    prompt = build_prompt_a(index, plan, REPO, [])
+    assert "Files you may change" in prompt and "shop/orders.py" in prompt and "shop/cart.py" in prompt
+
+    p1 = make_diff("pkg/a.py", "x = 1\n", "x = 2\n")
+    p2 = make_diff("pkg/b.py", "y = 1\n", "y = 2\n")
+    p3 = make_diff("pkg/c.py", "z = 1\n", "z = 2\n")
+    assert estimate_difficulty(p1 + p2, "def test_x(): pass", packages=["pkg"]).value in {"medium", "hard"}
+    assert estimate_difficulty(p1 + p2 + p3, "def test_x(): pass", packages=["pkg"]).value == "hard"
+
+
 def test_solution_patch_rejects_tests_path(index, monkeypatch):
     reply = {
         "prompt_md": "Implement `helper()` in shop/pricing.py with deterministic output.",
@@ -329,3 +345,19 @@ def test_track_b_llm_bug_injector_valid_and_invalid(index, monkeypatch):
     # 4. Mock provider with mode='llm' falls back to ast with clear log line
     mock_out = generate_track_b(index, MOCK, REPO, 1, 42, mode="llm")
     assert len(mock_out) == 1 and mock_out[0].candidate is not None and mock_out[0].candidate.bug_origin == "ast"
+
+
+def test_multifile_categories_and_difficulty(index):
+    from src.sandbox import make_diff
+
+    assert "refactor-with-behavior" in CATEGORIES_A
+    assert "cross-module-feature" in CATEGORIES_A
+    plan = Plan("pricing:refactor-with-behavior", "shop/pricing.py", "refactor-with-behavior", ["shop/orders.py", "shop/cart.py"])
+    prompt = build_prompt_a(index, plan, REPO, [])
+    assert "Files you may change" in prompt and "shop/orders.py" in prompt and "shop/cart.py" in prompt
+
+    p1 = make_diff("pkg/a.py", "x = 1\n", "x = 2\n")
+    p2 = make_diff("pkg/b.py", "y = 1\n", "y = 2\n")
+    p3 = make_diff("pkg/c.py", "z = 1\n", "z = 2\n")
+    assert estimate_difficulty(p1 + p2, "def test_x(): pass", packages=["pkg"]).value in {"medium", "hard"}
+    assert estimate_difficulty(p1 + p2 + p3, "def test_x(): pass", packages=["pkg"]).value == "hard"

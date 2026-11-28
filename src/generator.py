@@ -50,7 +50,8 @@ CATEGORIES_A: Dict[str, str] = {
     "edge-case": "an existing function mishandles an edge case; specify the exact corrected behaviour",
     "validation": "add input validation that raises specific exception types for bad input",
     "behavior-change": "extend an existing function in a backward-compatible way (for example a new optional parameter)",
-    "cross-module-feature": "a small feature that needs coordinated edits in at least two modules",
+    "cross-module-feature": "a feature that needs coordinated edits across 2-3 related modules",
+    "refactor-with-behavior": "change an existing function's behavior or signature and update its callers across modules",
 }
 
 SYSTEM_A = """You are a senior engineer who turns an existing Python repository into realistic coding tasks for evaluating AI models.
@@ -99,6 +100,7 @@ class Plan:
     slot: str
     module_path: str
     category: str
+    related_files: List[str] = field(default_factory=list)
 
 
 def finalize_test_code(body: str) -> str:
@@ -198,6 +200,23 @@ def estimate_difficulty(solution_patch: str, test_code: str, packages: Optional[
 
 
 # ------------------------------------------------------------------------------ Track A
+def resolve_related_modules(index: RepoIndex, module_path: str, limit: int = 3) -> List[ModuleInfo]:
+    """Return RepoIndex modules imported by or importing `module_path` (excluding itself)."""
+    target = next((m for m in index.modules if m.path == module_path), None)
+    if target is None:
+        return []
+    imported = resolve_imported_modules(index, module_path)
+    seen = {module_path} | {m.path for m in imported}
+    importers: List[ModuleInfo] = []
+    for mod in index.modules:
+        if mod.path in seen or Path(mod.path).stem == "__init__":
+            continue
+        if target.module in mod.imports or any(imp.startswith(f"{target.module}.") for imp in mod.imports):
+            seen.add(mod.path)
+            importers.append(mod)
+    return (imported + importers)[:limit]
+
+
 def plan_track_a(index: RepoIndex, llm: LLMClient, n: int, seed: int) -> List[Plan]:
     """Pick n distinct (module, category) slots, seeded. Excluded modules are never planned."""
     supported = llm.supported_slots("A")
@@ -206,10 +225,12 @@ def plan_track_a(index: RepoIndex, llm: LLMClient, n: int, seed: int) -> List[Pl
         stem = Path(module.path).stem
         if stem == "__init__":
             continue
+        related = [m.path for m in resolve_related_modules(index, module.path)]
         for category in CATEGORIES_A:
             slot = f"{stem}:{category}"
             if supported is None or slot in supported:
-                plans.append(Plan(slot, module.path, category))
+                rel = related if category in ("cross-module-feature", "refactor-with-behavior") else []
+                plans.append(Plan(slot, module.path, category, rel))
     plans.sort(key=lambda p: p.slot)
     random.Random(f"A-{seed}").shuffle(plans)
     return plans[:n]
@@ -264,13 +285,24 @@ def build_prompt_a(
 ) -> str:
     source = (repo / plan.module_path).read_text(encoding="utf-8")
     imported = resolve_imported_modules(index, plan.module_path)
+    extra_related = [
+        m for m in resolve_related_modules(index, plan.module_path)
+        if m.path not in {im.path for im in imported}
+    ] if plan.category in ("cross-module-feature", "refactor-with-behavior") else []
+    context_mods = imported + extra_related
     test_names = related_test_names(repo, index, plan.module_path)
 
     target_block = f"Target file `{plan.module_path}` (exact current content):\n```python\n{source}```\n\n"
     tests_block = f"Related existing tests for `{plan.module_path}` (names only): {', '.join(test_names) or 'none'}\n\n"
+    allowed_files = [plan.module_path, *[p for p in plan.related_files if p != plan.module_path]]
+    files_line = (
+        f"Files you may change (multi-file `solution_files` encouraged): {', '.join(allowed_files)}.\n"
+        if len(allowed_files) > 1
+        else f"Primary file to change: {plan.module_path}.\n"
+    )
     footer = (
         f"Task category: {plan.category}: {CATEGORIES_A[plan.category]}.\n"
-        f"Primary file to change: {plan.module_path}.\n"
+        f"{files_line}"
         f"Other tasks already planned (do not duplicate them): {', '.join(avoid) or 'none'}.\n"
         "Return the JSON object now."
     )
@@ -278,7 +310,7 @@ def build_prompt_a(
     overview_block = f"Repository overview (signatures):\n{index.summary()}\n\n"
     imported_blocks = "".join(
         f"Directly imported module `{m.path}`:\n```python\n{(repo / m.path).read_text(encoding='utf-8')}```\n\n"
-        for m in imported
+        for m in context_mods
     )
     extra = overview_block + imported_blocks
     full = extra + target_block + tests_block + footer
