@@ -11,8 +11,8 @@ The project also benchmarks models on the tasks (Pass@1) and produces a static H
 
 ```bash
 pytest -q                                     # full test suite (project + sample repo)
-python main.py analyze --repo repos/text-utils # proves repo-agnostic analysis on a src/-layout repo
 python main.py run-all --seed 42              # end-to-end mock run -> tasks/, results/report.html
+python main.py demo                           # <60s live validation proof (base fail -> patch pass -> regression -> removed fail)
 ```
 
 ## Architecture
@@ -94,17 +94,33 @@ python main.py validate --task tasks/<task_id>              # re-run all gates a
 python main.py eval     --models mock-weak,mock-strong      # Pass@1 -> results/eval.json (--repo, --no-cache)
 python main.py report                                       # charts + results/report.html (incl. failure analysis)
 python main.py run-all  --seed 42                           # everything above in one go (--repo, --n, --no-cache)
+python main.py demo     [--task <id>]                       # fast live validation proof (<60s, no LLM calls)
+python main.py export-tasks --layout swebench --out exported/ # SWE-bench JSONL + folders
+python main.py list-models --provider nvidia                # list models via GET /v1/models
+python main.py check-hardcoding                             # verify src/ has no repo-specific strings outside mock_library.py
 pytest                                                      # project tests + the sample repo's own tests
 ```
 
+## Live demo
+
+Run `python main.py demo` (or `--task <id>`) to see Innodata's validation proof in under 60 seconds with no network calls:
+1. Prints the task package files, instruction preview, patch headers, and test names.
+2. Runs **Gate 1** on the base repo (fails with assertion failure), applies the reference patch for **Gate 2** (passes) and **Gate 3** (existing suite passes), then reverses the patch (`git apply -R`) and confirms the test fails again when the implementation is removed.
+3. Prints the latest funnel, Pass@1 table, and path to `results/report.html`.
+
 ### Real-LLM readiness & repo-agnostic features
 
-* **Full-file fallback (Track A):** LLMs are instructed to prefer `solution_files` (`{"<path>": "<complete new file>"}`) over raw unified diffs (`solution_patch`), and `src/generator.py` builds clean unified diffs via `make_diff` (rejecting paths outside the repo or inside `tests/`). Both `solution_files` and `solution_patch` are accepted.
+* **Full-file fallback (Track A):** LLMs are instructed to prefer `solution_files` (`{"<path>": "<complete new file>"}`) over raw unified diffs (`solution_patch`), and `src/generator.py` builds clean unified diffs via `make_diff` (rejecting paths outside the repo or inside `tests/`/`test/`). Both `solution_files` and `solution_patch` are accepted.
+* **Multi-file tasks (Track A):** `cross-module-feature` and `refactor-with-behavior` automatically include related callers/callees from `RepoIndex` and allow multi-file `solution_files` edits (scored higher in `estimate_difficulty`).
+* **LLM bug injector (Track B):** `generation.track_b_mode` (`ast` | `llm` | `mixed`, default `mixed`) supports AST mutations and LLM-injected single-function logic bugs (validated to parse, import cleanly, and modify only one function; `bug_origin` recorded in `metadata.json`, `task.toml`, and `report.html`). Mock provider falls back to `ast`.
 * **Import-aware prompt context:** Track A prompts include directly imported repo modules and related existing test names, capped at `generation.max_prompt_chars` (default `24000`) while always keeping the target file in full.
 * **Disk response cache:** `HTTPProvider` caches replies in `.cache/llm/` keyed by SHA-256 of `(provider, model, system, user, temperature)` (no API keys or headers are stored). Controlled by `llm.cache: true` in `config/settings.yaml`, `LLM_CACHE=0`, or `--no-cache`.
-* **Repo-agnostic analyzer & CLI:** Supports `src/` and flat layouts, `tests/` or `test/` directories, and `--repo` on `analyze`, `generate`, `validate`, `eval`, and `run-all`. Difficulty estimation uses the repo's discovered top-level `packages`.
+* **Measured difficulty & separated report sections:** `eval` computes `measured_difficulty` across evaluated real models (`0 solved = hard`, `all = easy`, else `medium`) and `report.html` separates **Mock provider results** from **Real model results** (showing `"No real-model run yet"` when none exist).
+* **Run summary:** `results/run_summary.json` and `report.html` record per-provider/model LLM calls, cache hits/misses, prompt/completion tokens, optional `llm.price_per_1m_tokens` cost estimate, and wall-clock stage timings.
+* **Export to SWE-bench JSONL & configurable layout:** `package_layout` in `config/settings.yaml` controls task filenames (`instruction.md`, `prompt.md`, `solution.patch`, `test_task.py`, `metadata.json`, `task.toml`, `bug.patch`), and `python main.py export-tasks --layout swebench --out exported/` exports `tasks.jsonl` with `FAIL_TO_PASS` and `PASS_TO_PASS` test IDs.
+* **Repo-agnostic analyzer & CLI:** Supports `src/` and flat layouts, `tests/` or `test/` directories, and `--repo` on `analyze`, `generate`, `validate`, `eval`, `run-all`, `demo`, and `export-tasks`. Difficulty estimation uses the repo's discovered top-level `packages`.
 
-### Using a real LLM
+### Provider setup
 
 All calls go through `src/llm.py`. Provider and keys come from the environment (never from files in the repo):
 
@@ -207,4 +223,4 @@ Pass@1 of the three simulated models (one attempt per task, hidden tests plus re
 
 ## Future work
 
-Several real repositories and an LLM-driven bug injector next to the AST mutator; measured difficulty from real model solve rates; pass@k with sampling; a larger mock-free run with Gemini/Groq/DeepSeek; Docker image with a pre-warmed pytest cache for faster validation; richer task types (refactors, performance, multi-file bugs).
+Language adapters (JS/TS, Go, Java, Rust) alongside the Python-only AST/pytest pipeline; several real repositories; measured difficulty from large-scale real model solve rates; pass@k with sampling; Docker image with a pre-warmed pytest cache for faster validation; richer task types (performance, multi-file bugs).

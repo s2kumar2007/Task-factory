@@ -86,3 +86,14 @@
 - **Change 5 (SWE-bench task package):** `TaskBank.save` additionally writes `instruction.md` (identical to `prompt.md`) and `task.toml` (`task_id`, `repo`, `base_commit`, `track`, `category`, `difficulty`, `target_files`, `seed`, `[created_with]`). `load_task_dir` remains compatible with older folders.
 - **Change 6 (Failure analysis report):** `src/report.py` adds a "Why candidates failed" section to `results/report.html` from `logs/repairs.jsonl` and `results/generation_log.json` (counts per gate, classified failure reasons, and repair success rate per gate).
 - **Skipped / Environment limits:** Docker-only test remains skipped (Docker unavailable in this environment); live Gemini/Groq/DeepSeek API calls were not run (no API keys in environment; HTTP provider and cache are verified with fake transports).
+
+## Hackathon Polish & Demo Readiness (Changes 1-8)
+- **Change 1 (NVIDIA & provider docs):** Documented `mock`, `gemini`, `groq`, `deepseek`, `nvidia` and their env vars; added `list-models --provider <p>` (`GET /v1/models`) and OpenAI-style retry without `response_format` on HTTP 400/422.
+- **Change 2 (LLM bug injector for Track B):** Added `generation.track_b_mode` (`ast | llm | mixed`, default `mixed`), `BugInjectionBundle`, AST single-function + syntax + import validation, `bug_origin` in `metadata.json`/`task.toml`/report, and explicit mock fallback to `ast` with a log line.
+- **Change 3 (Multi-file Track A):** Added `refactor-with-behavior` alongside `cross-module-feature`; `Plan.related_files` resolves callers/callees from `RepoIndex` and `build_prompt_a` lists all allowed files.
+- **Change 4 (Measured difficulty & separated report):** `evaluate()` computes `measured_difficulty` across real (non-mock) models; `report.html` separates Mock vs Real sections and shows heuristic-vs-measured agreement when real results exist.
+- **Change 5 (Run summary):** Tracked calls, cache hits/misses, prompt/completion tokens, optional `llm.price_per_1m_tokens` cost estimate, and wall-clock stage timings into `results/run_summary.json` and `report.html`.
+- **Change 6 (Live demo):** Added `python main.py demo` proving base-fail -> patch-pass -> regression-pass -> reverse-patch-fail in <15s with no LLM calls.
+- **Change 7 (Configurable layout & JSONL export):** Added `package_layout` in `config/settings.yaml` and `python main.py export-tasks --layout swebench --out exported/` producing SWE-bench-style `tasks.jsonl` with `FAIL_TO_PASS` and `PASS_TO_PASS`.
+- **Change 8 (Docs):** Updated `README.md` and `BUILD_LOG.md`.
+- **Skipped / Environment limits:** Docker-only tests remain skipped (no Docker daemon); live API calls (`gemini`, `groq`, `deepseek`, `nvidia`) were not executed (no API keys in environment; all HTTP paths, token usage, JSON-mode fallback, and `list-models` are verified with fake transports). Python-only by design (language adapters noted in Future work).
