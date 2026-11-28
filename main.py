@@ -27,7 +27,7 @@ def resolve(path: str) -> Path:
 
 def cmd_analyze(args, settings: Settings) -> int:
     box = make_sandbox(settings)
-    index = analyze_repo(resolve(args.repo), box)
+    index = analyze_repo(resolve(settings.repo), box)
     out = resolve(settings.results_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "repo_index.json").write_text(index.model_dump_json(indent=2))
@@ -116,17 +116,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="main.py", description="Coding task factory")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("analyze", help="index a repo and run its baseline tests")
-    p.add_argument("--repo", default="repos/sample-shop-api")
+    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
     p = sub.add_parser("generate", help="generate, validate and save tasks")
+    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
     p.add_argument("--track", choices=["A", "B", "both"], default="both")
     p.add_argument("--n", type=int, default=10)
     p.add_argument("--seed", type=int, default=42)
     p = sub.add_parser("validate", help="validate one saved task")
     p.add_argument("--task", required=True)
+    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
     p = sub.add_parser("eval", help="benchmark models on the saved tasks")
+    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
     p.add_argument("--models", default="mock-weak,mock-strong")
     sub.add_parser("report", help="build charts and results/report.html")
     p = sub.add_parser("run-all", help="generate -> validate -> eval -> report")
+    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--n", type=int, default=0, help="tasks per track (default: generation.n_per_track in settings)")
     return parser
@@ -141,7 +145,13 @@ COMMANDS = {
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    return COMMANDS[args.command](args, load_settings())
+    settings = load_settings()
+    if getattr(args, "repo", None):
+        settings.repo = args.repo
+    if args.command != "report" and not settings.repo:
+        print("error: no --repo specified and settings.yaml has no repo", file=sys.stderr)
+        return 2
+    return COMMANDS[args.command](args, settings)
 
 
 if __name__ == "__main__":

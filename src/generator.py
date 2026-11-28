@@ -6,7 +6,7 @@ import random
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 
 from src.llm import LLMClient, LLMError
 from src.mutator import BUG_KINDS, Mutation, apply_mutation, find_mutations
@@ -115,7 +115,7 @@ def validate_repo_relative_path(repo: Path, rel_path: str) -> str:
     target = (repo_root / norm).resolve()
     if not target.is_relative_to(repo_root) or target == repo_root:
         raise LLMOutputError(f"forbidden path outside repo: {rel_path}")
-    if parts[0] == "tests" or Path(norm).name in ("test_task.py", "conftest.py", "pytest.ini"):
+    if parts[0] in ("tests", "test") or Path(norm).name in ("test_task.py", "conftest.py", "pytest.ini"):
         raise LLMOutputError(f"forbidden path in tests/: {rel_path}")
     return norm
 
@@ -154,20 +154,40 @@ def make_task_id(track: str, slot: str, seed: int) -> str:
     return f"{track.lower()}-{slot.replace(':', '-').replace('_', '-')}-s{seed}"
 
 
-def estimate_difficulty(solution_patch: str, test_code: str) -> Difficulty:
-    """Heuristic: size of the reference change, number of files, and number of shop modules the tests touch."""
+def _infer_packages(paths: Sequence[str]) -> set:
+    pkgs = set()
+    for p in paths:
+        parts = Path(p).parts
+        if len(parts) >= 2 and parts[0] == "src":
+            pkgs.add(parts[1])
+        elif len(parts) >= 2:
+            pkgs.add(parts[0])
+        elif parts:
+            pkgs.add(Path(parts[0]).stem)
+    return pkgs
+
+
+def estimate_difficulty(solution_patch: str, test_code: str, packages: Optional[Sequence[str]] = None) -> Difficulty:
+    """Heuristic: size of the reference change, number of files, and number of repo modules the tests touch."""
     changed = count_changed_lines(solution_patch)
-    files = len(patch_paths(solution_patch))
+    touched = patch_paths(solution_patch)
+    files = len(touched)
+    pkg_set = set(packages) if packages else _infer_packages(touched)
     modules = set()
     try:
         for node in ast.walk(ast.parse(test_code)):
             if isinstance(node, ast.ImportFrom) and node.module:
-                if node.module == "shop":
+                if node.module in pkg_set:
                     modules.update(a.name for a in node.names)
-                elif node.module.startswith("shop."):
-                    modules.add(node.module.split(".")[1])
+                else:
+                    top = node.module.split(".")[0]
+                    if top in pkg_set and "." in node.module:
+                        modules.add(node.module.split(".")[1])
             elif isinstance(node, ast.Import):
-                modules.update(a.name.split(".")[1] for a in node.names if a.name.startswith("shop."))
+                for a in node.names:
+                    top = a.name.split(".")[0]
+                    if top in pkg_set and "." in a.name:
+                        modules.add(a.name.split(".")[1])
     except SyntaxError:
         pass
     score = changed + 6 * max(files - 1, 0) + 4 * max(len(modules) - 1, 0)

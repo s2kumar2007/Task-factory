@@ -11,7 +11,7 @@ from typing import List, Optional
 from src.sandbox import Sandbox, ensure_git_repo, run_pytest
 from src.schemas import BaselineResult, ClassInfo, FunctionInfo, ModuleInfo, RepoIndex
 
-SKIP_DIRS = {".git", "__pycache__", "tests", "venv", ".venv", "node_modules", ".pytest_cache"}
+SKIP_DIRS = {".git", "__pycache__", "tests", "test", "venv", ".venv", "node_modules", ".pytest_cache", "build", "dist", ".tox", ".mypy_cache"}
 
 
 def _function_info(node: ast.AST, prefix: str = "") -> FunctionInfo:
@@ -28,8 +28,28 @@ def _function_info(node: ast.AST, prefix: str = "") -> FunctionInfo:
     )
 
 
+def _is_src_layout(repo: Path) -> bool:
+    return (repo / "src").is_dir() and not (repo / "src" / "__init__.py").exists()
+
+
+def detect_test_dir(repo: Path) -> Optional[str]:
+    """Detect where tests live in `repo` ('tests', 'test', a discovered folder, '.' or None)."""
+    repo = Path(repo)
+    if (repo / "tests").is_dir():
+        return "tests"
+    if (repo / "test").is_dir():
+        return "test"
+    for p in sorted(repo.rglob("*.py")):
+        parts = p.relative_to(repo).parts
+        if set(parts) & (SKIP_DIRS - {"tests", "test"}):
+            continue
+        if p.name.startswith("test_") or p.name.endswith("_test.py"):
+            return parts[0] if len(parts) > 1 else "."
+    return None
+
+
 def index_module(repo: Path, file: Path) -> ModuleInfo:
-    source = file.read_text()
+    source = file.read_text(encoding="utf-8")
     tree = ast.parse(source)
     imports: List[str] = []
     for node in ast.walk(tree):
@@ -45,8 +65,9 @@ def index_module(repo: Path, file: Path) -> ModuleInfo:
             methods = [_function_info(n, f"{node.name}.") for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
             classes.append(ClassInfo(name=node.name, docstring=ast.get_docstring(node), lineno=node.lineno, methods=methods))
     rel = file.relative_to(repo)
+    mod_rel = rel.relative_to("src") if _is_src_layout(repo) and rel.parts[0] == "src" else rel
     return ModuleInfo(
-        path=rel.as_posix(), module=".".join(rel.with_suffix("").parts), docstring=ast.get_docstring(tree),
+        path=rel.as_posix(), module=".".join(mod_rel.with_suffix("").parts), docstring=ast.get_docstring(tree),
         imports=sorted(set(imports)), functions=functions, classes=classes, line_count=len(source.splitlines()),
     )
 
@@ -54,16 +75,24 @@ def index_module(repo: Path, file: Path) -> ModuleInfo:
 def source_files(repo: Path) -> List[Path]:
     return sorted(
         p for p in repo.rglob("*.py")
-        if not (set(p.relative_to(repo).parts) & SKIP_DIRS) and p.name != "conftest.py" and not p.name.startswith("test_")
+        if not (set(p.relative_to(repo).parts) & SKIP_DIRS)
+        and not any(part.endswith(".egg-info") for part in p.relative_to(repo).parts)
+        and p.name not in ("conftest.py", "setup.py")
+        and not p.name.startswith("test_")
+        and not p.name.endswith("_test.py")
     )
 
 
-def run_baseline(repo: Path, box: Sandbox, modules: List[ModuleInfo]) -> BaselineResult:
-    """Run the repo's own tests. A module is excluded when tests/test_<module>.py has failures or errors."""
+def run_baseline(repo: Path, box: Sandbox, modules: List[ModuleInfo], test_dir: Optional[str] = None) -> BaselineResult:
+    """Run the repo's own tests. A module is excluded when its test file has failures or errors."""
+    targets = [test_dir] if test_dir and test_dir != "." else ()
     with box.workspace(repo) as work:
-        result = run_pytest(box, work)
+        result = run_pytest(box, work, targets)
     failing = sorted({_test_file(i.test_id) for i in result.issues if _test_file(i.test_id)})
-    excluded = sorted({m.path for m in modules if f"test_{Path(m.path).stem}" in failing})
+    excluded = sorted({
+        m.path for m in modules
+        if f"test_{Path(m.path).stem}" in failing or f"{Path(m.path).stem}_test" in failing
+    })
     if result.returncode not in (0, 1) and not failing:   # whole run broke (e.g. timeout): exclude everything
         excluded = sorted(m.path for m in modules)
     return BaselineResult(
@@ -74,7 +103,7 @@ def run_baseline(repo: Path, box: Sandbox, modules: List[ModuleInfo]) -> Baselin
 
 def _test_file(test_id: str) -> Optional[str]:
     for part in test_id.replace("::", ".").split("."):
-        if part.startswith("test_"):
+        if part.startswith("test_") or part.endswith("_test"):
             return part
     return None
 
@@ -83,10 +112,12 @@ def analyze_repo(repo: Path, box: Optional[Sandbox] = None, run_tests: bool = Tr
     repo = Path(repo).resolve()
     ensure_git_repo(repo)
     modules = [index_module(repo, f) for f in source_files(repo)]
+    packages = sorted({m.module.split(".")[0] for m in modules if m.module})
+    test_dir = detect_test_dir(repo)
     baseline = None
     if run_tests:
-        baseline = run_baseline(repo, box or Sandbox(mode="auto"), modules)
+        baseline = run_baseline(repo, box or Sandbox(mode="auto"), modules, test_dir=test_dir)
         for module in modules:
             if module.path in baseline.excluded_modules:
                 module.excluded, module.exclusion_reason = True, "baseline tests fail"
-    return RepoIndex(repo=repo.name, modules=modules, baseline=baseline)
+    return RepoIndex(repo=repo.name, modules=modules, packages=packages, test_dir=test_dir, baseline=baseline)

@@ -158,6 +158,8 @@ class BaselineResult(BaseModel):
 class RepoIndex(BaseModel):
     repo: str
     modules: List[ModuleInfo]
+    packages: List[str] = Field(default_factory=list)
+    test_dir: Optional[str] = None
     baseline: Optional[BaselineResult] = None
 
     def usable_modules(self) -> List[ModuleInfo]:
@@ -236,7 +238,7 @@ class BankSettings(BaseModel):
 
 
 class Settings(BaseModel):
-    repo: str = "repos/sample-shop-api"
+    repo: str = ""
     tasks_dir: str = "tasks"
     results_dir: str = "results"
     logs_dir: str = "logs"

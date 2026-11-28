@@ -47,7 +47,10 @@ def funnel(records: List[TaskRecord]) -> Dict[str, int]:
     return {name: sum(1 for r in records if r.final_stage >= i) for i, name in enumerate(FUNNEL_STAGES)}
 
 
-def build_metadata(cand: Candidate, result: ValidationResult, attempts: int, seconds: float, settings: Settings) -> TaskMetadata:
+def build_metadata(
+    cand: Candidate, result: ValidationResult, attempts: int, seconds: float, settings: Settings,
+    packages: Optional[List[str]] = None,
+) -> TaskMetadata:
     def passed(name: str) -> Optional[bool]:
         gate = result.get(name)
         return None if gate is None else gate.passed
@@ -55,7 +58,7 @@ def build_metadata(cand: Candidate, result: ValidationResult, attempts: int, sec
     mutation = result.get("mutation")
     return TaskMetadata(
         task_id=cand.task_id, repo=Path(settings.repo).name, track=Track(cand.track),
-        difficulty=estimate_difficulty(cand.solution_patch, cand.test_code), category=cand.category,
+        difficulty=estimate_difficulty(cand.solution_patch, cand.test_code, packages=packages), category=cand.category,
         target_files=cand.target_files,
         validation=ValidationInfo(
             gate_1_base_fail=passed("gate1"), gate_2_patch_pass=passed("gate2"), gate_3_regression_pass=passed("gate3"),
@@ -99,7 +102,7 @@ def run_generation(
             records.append(TaskRecord(cand.task_id, cand.track, cand.category, stage, "duplicate", "diversity", attempts, duplicate))
             echo(f"  [duplicate] {cand.task_id}: {duplicate}")
             continue
-        meta = build_metadata(cand, result, attempts, time.monotonic() - start, settings)
+        meta = build_metadata(cand, result, attempts, time.monotonic() - start, settings, packages=index.packages)
         bank.save(cand, meta)
         records.append(TaskRecord(cand.task_id, cand.track, cand.category, 5, "saved", None, attempts))
         echo(f"  [saved] {cand.task_id:<52} {meta.difficulty.value:<7} repairs={attempts}")

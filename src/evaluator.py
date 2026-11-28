@@ -9,14 +9,14 @@ from typing import Callable, Dict, List
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-from src.analyzer import source_files
+from src.analyzer import detect_test_dir, source_files
 from src.bank import TaskBank
 from src.llm import LLMClient, LLMError
 from src.sandbox import Sandbox, make_diff, patch_paths, run_pytest
 from src.schemas import EvalRecord, LLMOutputError, TaskMetadata
 
 TOP_K_FILES = 4
-FORBIDDEN = ("tests/", "test_task.py", "conftest.py", "pytest.ini")
+FORBIDDEN = ("tests/", "test/", "test_task.py", "conftest.py", "pytest.ini")
 
 SYSTEM_SOLVE = """You are an expert Python engineer. You get a task description and some files of a repository.
 Reply with ONE JSON object and nothing else: either {"patch": "<unified git diff>"} that applies with `git apply`,
@@ -68,7 +68,8 @@ def solve_task(client: LLMClient, task_dir: Path, repo: Path, box: Sandbox, seed
             return record(False, "timeout")
         if not hidden.all_passed:
             return record(False, "hidden_test_failure")
-        regression = run_pytest(box, work, ["tests"])
+        test_dir = detect_test_dir(repo)
+        regression = run_pytest(box, work, [test_dir] if test_dir and test_dir != "." else ())
         if regression.timed_out:
             return record(False, "timeout")
         if not regression.all_passed:

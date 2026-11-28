@@ -16,12 +16,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+from src.analyzer import detect_test_dir
 from src.generator import Candidate
 from src.mutator import ALL_KINDS, apply_mutation, find_mutations, function_ranges
 from src.sandbox import PytestResult, Sandbox, run_pytest
 from src.schemas import ValidationSettings
 
-REGRESSION_TARGET = "tests"
 ASSERTION_PREFIXES = ("assert", "AssertionError", "Failed:")   # plain assert, assert with message, pytest.fail / DID NOT RAISE
 
 
@@ -115,11 +115,13 @@ class Validator:
 
     def gate3(self, task: Candidate) -> GateResult:
         start = time.monotonic()
+        test_dir = detect_test_dir(self.repo)
+        targets = [test_dir] if test_dir and test_dir != "." else ()
         with self.box.workspace(self.repo, task.setup_patch or None) as work:
             applied = self.box.apply_patch(work, task.solution_patch)
             if not applied.ok:
                 return GateResult("gate3", False, f"git apply failed: {applied.stderr.strip()}", time.monotonic() - start)
-            res = run_pytest(self.box, work, [REGRESSION_TARGET])
+            res = run_pytest(self.box, work, targets)
         ok = res.all_passed
         detail = f"{res.passed} existing test(s) still pass" if ok else f"existing tests fail after the patch:\n{res.tail()}"
         return GateResult("gate3", ok, detail, time.monotonic() - start)

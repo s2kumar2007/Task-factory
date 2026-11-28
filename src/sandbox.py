@@ -216,6 +216,8 @@ class Sandbox:
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONHASHSEED": "0",
         }
+        if (workdir / "src").is_dir() and not (workdir / "src" / "__init__.py").exists():
+            env["PYTHONPATH"] = str(workdir / "src")
         limit = _parse_memory(self.memory)
 
         def set_limits() -> None:
