@@ -58,4 +58,21 @@
   - Mutation score is None (not penalised) for solutions with no mutable code, e.g. a method whose body is a single call.
   - The mock "models" read the reference patch from the task folder and succeed with a difficulty-dependent probability; they prove the benchmark harness works offline, not real model quality. Real models are plugged in with `--models groq:llama-3.3-70b-versatile,gemini:gemini-2.0-flash` plus API keys.
   - A model may reply with `{"patch": ...}` or `{"files": {path: full content}}` (the diff is then computed here); patches touching tests/, test_task.py, conftest.py or pytest.ini are rejected.
-  - Two Track B candidates (swapped and/or in validate_email, off-by-one in remove_stock) are equivalent mutants that no test can catch; they are discarded by Gate 1 after the repair attempts, which is the intended behaviour.
+  - With larger runs (`--n 20`) a few Track B candidates are equivalent mutants (e.g. swapped and/or in validate_email, off-by-one in remove_stock) that no test can catch; Gate 1 rejects them after the repair attempts, which is the intended behaviour.
+
+## Phase 8: report generation and README
+- Built: src/report.py (funnel, diversity and Pass@1 PNG charts; self-contained results/report.html with funnel table, type x difficulty x files table, Pass@1 table, task list; final summary), `report` and `run-all` commands (run-all empties tasks/, results/, logs/, then generate both tracks -> eval 3 mock models -> report -> summary), README (Mermaid architecture, install incl. Docker, one-command run, validation table, results from the real run, limitations, future work).
+- Test result: 127 passed, 1 skipped (Docker-only test). `python main.py run-all --seed 42` -> 20 generated, 18 saved (9 Track A + 9 Track B), difficulties easy/medium/hard, average mutation score 0.959, Pass@1 mock-weak 0.44 / mock-medium 0.83 / mock-strong 0.94. Three consecutive runs gave byte-identical task files, identical gate results, funnel and eval.json (only wall-clock timings differ).
+- Assumptions / notes:
+  - `run-all` got an optional `--n` (tasks per track, default from settings) besides the required `--seed`.
+  - The committed tasks/ bank is the output of the final `run-all --seed 42`; results/ and logs/ are git-ignored as specified.
+  - Nothing was cut from the simplification list except what the environment forced: Docker was unavailable, so all runs used the local sandbox. The LLM bug injector was not built (AST mutator only), as allowed by simplification rule 2; mutation count stayed at 10.
+
+## Final checklist
+- pytest passes for the whole project: yes (127 passed, 1 skipped).
+- run-all --seed 42 with the mock provider: 18 verified tasks (>= 15) across both tracks, 3 difficulty levels: yes.
+- Two runs with seed 42 identical: yes (compared task ids, task files, gate results, eval.json, funnel).
+- results/report.html with funnel, diversity table and Pass@1 chart: yes.
+- Every saved task passes gates 1-3 and the flakiness check: yes (metadata.json of each task).
+- README complete, commands verified: yes.
+- One commit per phase, clean tree: see git log.

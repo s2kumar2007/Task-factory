@@ -1,0 +1,12 @@
+diff --git a/shop/pricing.py b/shop/pricing.py
+--- a/shop/pricing.py
++++ b/shop/pricing.py
+@@ -43,7 +43,7 @@
+     kind, value = coupon
+     if kind == "percent":
+         return apply_percent_discount(amount_cents, value)
+-    return max(amount_cents - value, 0)
++    return max(amount_cents - value, 1)
+ 
+ 
+ def calculate_tax(amount_cents: int, rate_percent: int = TAX_RATE_PERCENT) -> int:

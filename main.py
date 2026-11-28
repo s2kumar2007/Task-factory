@@ -69,6 +69,34 @@ def cmd_eval(args, settings: Settings) -> int:
     return 0
 
 
+def cmd_report(args, settings: Settings) -> int:
+    from src.report import build_report
+
+    out = build_report(resolve(settings.results_dir), resolve(settings.tasks_dir))
+    print(f"wrote {out}")
+    return 0
+
+
+def cmd_run_all(args, settings: Settings) -> int:
+    """Fresh bank -> generate both tracks (validate + repair + save) -> benchmark -> report."""
+    import shutil
+
+    from src.report import final_summary
+
+    settings.seed = args.seed
+    for folder in (resolve(settings.tasks_dir), resolve(settings.results_dir), resolve(settings.logs_dir)):
+        if folder.exists():
+            for item in folder.iterdir():
+                if item.name != ".gitkeep":
+                    shutil.rmtree(item) if item.is_dir() else item.unlink()
+    n = args.n or settings.generation.n_per_track
+    cmd_generate(argparse.Namespace(track="both", n=n, seed=args.seed), settings)
+    cmd_eval(argparse.Namespace(models="mock-weak,mock-medium,mock-strong"), settings)
+    cmd_report(args, settings)
+    print(final_summary(resolve(settings.results_dir), resolve(settings.tasks_dir)))
+    return 0
+
+
 def cmd_validate(args, settings: Settings) -> int:
     task_dir = resolve(args.task) if not Path(args.task).exists() else Path(args.task).resolve()
     task = load_task_dir(task_dir)
@@ -82,13 +110,6 @@ def cmd_validate(args, settings: Settings) -> int:
         print(f"\n{result.first_failure.detail}")
     print(f"\n{task.task_id}: {'VALID' if result.passed else 'INVALID'}")
     return 0 if result.passed else 1
-
-
-def not_ready(name: str):
-    def run(args, settings: Settings) -> int:
-        print(f"'{name}' is not implemented yet")
-        return 0
-    return run
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -107,13 +128,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("report", help="build charts and results/report.html")
     p = sub.add_parser("run-all", help="generate -> validate -> eval -> report")
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--n", type=int, default=0, help="tasks per track (default: generation.n_per_track in settings)")
     return parser
 
 
 COMMANDS = {
     "analyze": cmd_analyze, "generate": cmd_generate,
     "validate": cmd_validate, "eval": cmd_eval,
-    "report": not_ready("report"), "run-all": not_ready("run-all"),
+    "report": cmd_report, "run-all": cmd_run_all,
 }
 
 

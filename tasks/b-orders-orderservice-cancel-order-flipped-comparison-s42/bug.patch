@@ -1,0 +1,12 @@
+diff --git a/shop/orders.py b/shop/orders.py
+--- a/shop/orders.py
++++ b/shop/orders.py
+@@ -51,7 +51,7 @@
+     def cancel_order(self, order_id: int) -> Order:
+         """Cancel a placed order and return its items to stock."""
+         order = self.get_order(order_id)
+-        if order.status != "placed":
++        if order.status == "placed":
+             raise OrderError(f"cannot cancel a {order.status} order")
+         for sku, quantity in order.items.items():
+             self.inventory.add_stock(sku, quantity)

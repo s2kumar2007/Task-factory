@@ -1,0 +1,12 @@
+diff --git a/shop/inventory.py b/shop/inventory.py
+--- a/shop/inventory.py
++++ b/shop/inventory.py
+@@ -14,7 +14,7 @@
+         """Add units of a SKU. Quantity must be positive."""
+         if quantity <= 0:
+             raise InvalidQuantityError("quantity must be positive")
+-        self._stock[sku] = self._stock.get(sku, 0) + quantity
++        self._stock[sku] = self._stock.get(sku, 1) + quantity
+ 
+     def get_stock(self, sku: str) -> int:
+         """Return units in stock (0 for unknown SKUs)."""

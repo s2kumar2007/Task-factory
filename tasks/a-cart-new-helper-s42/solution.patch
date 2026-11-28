@@ -1,0 +1,19 @@
+diff --git a/shop/cart.py b/shop/cart.py
+--- a/shop/cart.py
++++ b/shop/cart.py
+@@ -1,6 +1,7 @@
+ """Shopping cart."""
+ from typing import Dict, List, Tuple
+ 
++from shop import pricing
+ from shop.models import InvalidQuantityError, Product, ShopError
+ 
+ 
+@@ -60,3 +61,7 @@
+                 raise ShopError(f"unknown product: {sku}")
+             lines.append((product.price_cents, quantity))
+         return lines
++
++    def subtotal_cents(self, catalog: Dict[str, Product]) -> int:
++        """Subtotal of the cart in cents, before any discount, tax or shipping."""
++        return pricing.subtotal(self.line_prices(catalog))

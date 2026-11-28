@@ -1,4 +1,181 @@
 # coding-task-factory
 
-Generates validated coding tasks from an existing Python codebase (Innodata AI Hackathon, Challenge 01).
-Full documentation is written in the last build phase.
+**Innodata AI Hackathon, Challenge 01: Coding Task Factory.**
+A reusable pipeline that turns an existing Python codebase into realistic, *validated* coding tasks.
+Every task is a folder with `prompt.md` (requirements), `solution.patch` (reference solution) and `test_task.py` (automated tests),
+and every saved task has passed three hard validation gates plus flakiness, mutation and interface checks.
+The project also benchmarks models on the tasks (Pass@1) and produces a static HTML report as evidence that the tasks are
+**different** (diversity table), **reliable** (gates, flakiness, mutation score) and **repeatable** (seeded; two runs give identical output).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    R[(repos/sample-shop-api)] --> AN[Analyzer<br/>AST index + baseline pytest]
+    AN -->|usable modules| GA[Track A generator<br/>feature / edge-case bundle]
+    AN -->|usable modules| GB[Track B generator<br/>AST bug injection + bug report]
+    LLM{{src/llm.py<br/>mock / Gemini / Groq / DeepSeek}} --> GA
+    LLM --> GB
+    GA --> V
+    GB --> V
+    subgraph V[Validation, each step in a fresh sandbox copy]
+      G1[Gate 1<br/>base fails by assertion] --> G2[Gate 2<br/>patch makes tests pass] --> G3[Gate 3<br/>existing tests pass]
+      G3 --> X[Flakiness x3<br/>mutation score<br/>interface check]
+    end
+    V -->|gate failed| H[Healer<br/>max 2 attempts<br/>logs/repairs.jsonl]
+    H -->|corrected bundle| V
+    V -->|all checks pass| D{Diversity filter<br/>files+category / TF-IDF 0.8}
+    D -->|new| B[(tasks/ bank)]
+    B --> E[Evaluator<br/>prompt + relevant files only<br/>hidden tests + regression]
+    E --> J[results/eval.json<br/>Pass@1]
+    B --> RP[Report<br/>results/report.html]
+    J --> RP
+    SB[[Sandbox<br/>Docker: no network, 512 MB, 15 s, non-root<br/>fallback: temp dir + subprocess]] -.-> V
+    SB -.-> E
+```
+
+| Folder / file | Purpose |
+|---|---|
+| `src/analyzer.py` | AST index (files, signatures, docstrings, imports); runs baseline pytest and excludes modules whose tests already fail |
+| `src/generator.py` | Track A (LLM feature/edge-case bundles) and Track B (bug injection) generation, prompts, difficulty estimate |
+| `src/mutator.py` | AST mutator: off-by-one, flipped comparison, swapped and/or, removed None check, wrong constant (+ arithmetic swap for scoring) |
+| `src/sandbox.py` | Docker sandbox, local fallback, `git apply`, pytest runner |
+| `src/validators.py` | Gates 1-3, flakiness, mutation score, interface check |
+| `src/healer.py` | Repair loop (max 2 attempts, every attempt logged) |
+| `src/bank.py` | Task bank and diversity filter |
+| `src/pipeline.py` | generate -> validate -> repair -> filter -> save, funnel bookkeeping |
+| `src/evaluator.py` | Model benchmark and Pass@1 |
+| `src/report.py` | PNG charts and `results/report.html` |
+| `src/llm.py`, `src/mock_library.py` | The single LLM wrapper, and the offline mock provider's canned answers |
+| `src/schemas.py` | Pydantic models (strict validation of all LLM JSON) and settings |
+| `repos/sample-shop-api/` | The source codebase: a small shop (cart, pricing, inventory, orders, users), 36 passing tests |
+
+## Install
+
+Requires Python 3.11+ (developed on 3.12) and git.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+# Optional but recommended: the Docker sandbox (python:3.11-slim, non-root, --network none, --memory 512m, 15 s timeout)
+docker build -t coding-task-factory-sandbox .
+```
+
+`config/settings.yaml` has `sandbox.mode: auto`: Docker is used when the daemon is running and the image exists, otherwise the pipeline
+falls back to a temp directory plus subprocess (still a fresh copy per run, with a new network namespace via `unshare` and a 512 MB memory limit where the OS allows it).
+Set `docker` to require Docker or `local` to force the fallback.
+
+## One-command run
+
+```bash
+python main.py run-all --seed 42
+```
+
+This empties `tasks/`, `results/` and `logs/`, then generates 10 tasks per track, validates them (with repair), saves the survivors,
+benchmarks three simulated models, writes `results/report.html` and prints a summary. It needs **no API keys** (default provider: `mock`).
+It takes about two minutes on one CPU.
+
+### Commands
+
+```bash
+python main.py analyze  --repo repos/sample-shop-api        # index + baseline tests
+python main.py generate --track A|B|both --n 10 --seed 42   # generate, validate, repair, save to tasks/
+python main.py validate --task tasks/<task_id>              # re-run all gates and checks on a saved task
+python main.py eval     --models mock-weak,mock-strong      # Pass@1 -> results/eval.json
+python main.py report                                       # charts + results/report.html
+python main.py run-all  --seed 42                           # everything above in one go
+pytest                                                      # project tests + the sample repo's own tests
+```
+
+### Using a real LLM
+
+All calls go through `src/llm.py`. Provider and keys come from the environment (never from files in the repo):
+
+```bash
+export LLM_PROVIDER=groq            # mock | gemini | groq | deepseek
+export GROQ_API_KEY=...             # GEMINI_API_KEY / DEEPSEEK_API_KEY for the others
+export LLM_MODEL=llama-3.3-70b-versatile   # optional
+python main.py generate --track both --n 10 --seed 42
+python main.py eval --models groq:llama-3.3-70b-versatile,gemini:gemini-2.0-flash
+```
+
+The real-provider code paths are covered by unit tests with a fake HTTP transport; they could not be run against the live APIs in the environment this was built in.
+
+## The two tracks
+
+* **Track A (forward)**: the LLM receives the repo's signatures and one target file and returns a JSON bundle
+  (`prompt_md`, `solution_patch` as a unified git diff, `test_code`). Task types: `new-helper`, `edge-case`, `validation`, `behavior-change`, `cross-module-feature`.
+  The prompt must name exact functions, signatures, return values and error behaviour.
+* **Track B (bug injection)**: an AST mutator injects one bug (off-by-one, flipped comparison, swapped and/or, removed None check, wrong constant) into a file.
+  The buggy file is the starting state (`bug.patch`, applied before anything else), the original code is the reference solution, and the LLM writes a symptom-only bug report
+  (no file, line or fix) and the test.
+
+Each task folder:
+
+```
+tasks/<task_id>/
+  prompt.md  solution.patch  test_task.py  metadata.json
+  bug.patch            (Track B only: creates the buggy starting state; solution.patch is relative to it)
+```
+
+`metadata.json` holds `task_id, repo, track, difficulty, category, target_files` and
+`validation {gate_1_base_fail, gate_2_patch_pass, gate_3_regression_pass, repair_attempts_used, execution_time_sec, mutation_score, flaky_runs_identical, interface_check_passed}`.
+
+## How validation works
+
+| Step | Check | Rejects tasks where... |
+|---|---|---|
+| **Gate 1** | `test_task.py` run on the base repo | it **passes**, hits a collection/import/syntax error, times out, or fails with anything other than an assertion failure (`assert`, `AssertionError`, `pytest.fail`/`DID NOT RAISE`) |
+| **Gate 2** | apply `solution.patch` with `git apply`, run `test_task.py` | the patch does not apply or the tests still fail |
+| **Gate 3** | after the patch, run the repo's existing `tests/` | the reference solution breaks existing behaviour |
+| Flakiness | Gate 2 repeated 3 times in fresh sandboxes | results (per-test outcomes) are not identical and green |
+| Mutation score | about 10 seeded AST mutations of the code the solution adds/changes; score = killed / total | score < 0.5: the tests are too weak (surviving mutants are listed in the repair prompt) |
+| Interface check | every *new* function/class/method/parameter/constant the tests use | the name is not specified in `prompt.md` (otherwise a solver cannot know it) |
+
+Because a missing function normally makes a test fail with `ImportError`/`AttributeError`, generated tests are prefixed with three small helpers
+(`require(obj, "name")`, `must_run(fn, ...)`, `expect_error(Exc, fn, ...)`) so that "not implemented yet" and "wrong exception" show up as assertion failures, which is what Gate 1 demands.
+
+**Healer.** When any step fails, the failing gate and the pytest traceback or `git apply` error go back to the LLM for a corrected bundle (max 2 attempts, every attempt in `logs/repairs.jsonl`). Still failing: the task is discarded.
+
+**Diversity filter.** A task is rejected if another saved task has the same target files and category, or if the TF-IDF cosine similarity of the prompt texts exceeds 0.8.
+
+**Reproducibility.** Task ids are deterministic (`<track>-<module>-<type>-s<seed>`), all random choices use seeded RNGs, the mock provider is deterministic, and the sandbox pins `PYTHONHASHSEED`.
+Running `python main.py run-all --seed 42` twice produced byte-identical task files, identical gate results (apart from wall-clock timings), the same funnel and an identical `results/eval.json`.
+
+## Results (`python main.py run-all --seed 42`, mock provider)
+
+Funnel (candidates that survive each stage, after repairs):
+
+| generated | gate 1 | gate 2 | gate 3 | flaky / mutation / interface | saved |
+|---|---|---|---|---|---|
+| 20 | 19 | 19 | 19 | 19 | **18** |
+
+* 9 Track A + 9 Track B tasks, 6 target files, 9 task types (`new-helper`, `edge-case`, `validation`, `behavior-change`, `cross-module-feature`, and four bug kinds), difficulties easy 11 / medium 4 / hard 3.
+* Not saved: one task that kept failing Gate 1 after 2 repair attempts (a simulated unrepairable model mistake), and one Track B bug rejected as a near-duplicate (TF-IDF similarity 1.00 with another bug in the same function).
+* The healer ran 7 times: 5 repairs succeeded (always-passing test, import error, patch that did not apply, ...), 2 attempts failed on the unrepairable task.
+* Every saved task passed the flakiness check (3 identical runs). Average mutation score **0.96** over the 17 tasks that have mutable code (one-line wrappers such as `return pricing.subtotal(...)` have no mutation sites and are not scored).
+
+Pass@1 of the three simulated models (one attempt per task, hidden tests plus regression suite):
+
+| Model | Pass@1 | easy | medium | hard | Track A | Track B |
+|---|---|---|---|---|---|---|
+| mock-strong | 0.94 (17/18) | 1.00 | 1.00 | 0.67 | 1.00 | 0.89 |
+| mock-medium | 0.83 (15/18) | 0.91 | 0.50 | 1.00 | 0.78 | 0.89 |
+| mock-weak | 0.44 (8/18) | 0.55 | 0.50 | 0.00 | 0.33 | 0.56 |
+
+`results/report.html` (self-contained, charts embedded) contains the funnel, the diversity table (type x difficulty x files), the Pass@1 chart and the list of tasks.
+`results/` is git-ignored; regenerate it with `python main.py run-all --seed 42`. The generated bank in `tasks/` is committed as evidence.
+
+## Limitations
+
+* **The shipped numbers use a mock LLM.** Task content comes from a library of 14 hand-written feature specs and 20 bug-report probes; the "models" in the benchmark are simulations that know the reference patch and solve tasks with a difficulty-dependent probability. They prove that the pipeline, gates and benchmark work end to end, and that the benchmark separates strong from weak solvers, not how good any real model is. With only 3 to 4 medium/hard tasks the per-difficulty numbers are noisy (mock-medium beats mock-strong on hard by chance).
+* **Real providers are untested live.** Gemini/Groq/DeepSeek support is written against their documented REST APIs and tested with a fake transport only. Real models will fail more often at the gates, which is what the healer is for.
+* **Docker was not available where this was built.** The Docker path is implemented and covered by a test that is skipped without Docker; all runs here used the local fallback (temp dir + subprocess, network namespace, memory limit).
+* **One small source repo** (about 340 lines). The tasks are small; difficulty is a heuristic (changed lines, files, modules touched by the tests), not a measured solve rate.
+* **Mutation score is a proxy.** Equivalent mutants cannot be killed, so a perfect score is not expected; the threshold is 0.5.
+* Track B reports are symptom-level but still name the public API used in the examples; the injected bugs are single-site.
+
+## Future work
+
+Several real repositories and an LLM-driven bug injector next to the AST mutator; measured difficulty from real model solve rates; pass@k with sampling; a larger mock-free run with Gemini/Groq/DeepSeek; Docker image with a pre-warmed pytest cache for faster validation; richer task types (refactors, performance, multi-file bugs).

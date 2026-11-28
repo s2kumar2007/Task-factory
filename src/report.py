@@ -1,1 +1,213 @@
-"""report (implemented in a later phase)."""
+"""Charts (PNG) and a static results/report.html: funnel, diversity table, Pass@1."""
+from __future__ import annotations
+
+import base64
+import html
+import json
+from collections import defaultdict
+from pathlib import Path
+from statistics import mean
+from typing import Dict, List, Optional
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+from src.bank import TaskBank  # noqa: E402
+from src.pipeline import FUNNEL_STAGES  # noqa: E402
+
+DIFFICULTIES = ["easy", "medium", "hard"]
+COLORS = {"easy": "#4c9f70", "medium": "#e0a030", "hard": "#c8553d"}
+STAGE_LABELS = ["Generated", "Gate 1\nbase fails", "Gate 2\npatch passes", "Gate 3\nregression ok", "Flaky / mutation\n/ interface", "Saved\n(diverse)"]
+
+
+def load_generation(results_dir: Path) -> List[dict]:
+    path = results_dir / "generation_log.json"
+    data = json.loads(path.read_text()) if path.exists() else {}
+    return [r for track in ("A", "B") for r in data.get(track, [])]
+
+
+def funnel_counts(records: List[dict]) -> Dict[str, int]:
+    return {name: sum(1 for r in records if r["final_stage"] >= i) for i, name in enumerate(FUNNEL_STAGES)}
+
+
+def load_tasks(tasks_dir: Path) -> List[dict]:
+    bank = TaskBank(tasks_dir)
+    return [json.loads((d / "metadata.json").read_text()) for d in bank.task_dirs()]
+
+
+def diversity(tasks: List[dict]) -> Dict[str, Dict[str, List[dict]]]:
+    table: Dict[str, Dict[str, List[dict]]] = defaultdict(lambda: defaultdict(list))
+    for t in tasks:
+        table[t["category"]][t["difficulty"]].append(t)
+    return table
+
+
+# ----------------------------------------------------------------------------- charts
+def chart_funnel(counts: Dict[str, int], out: Path) -> None:
+    values = [counts[name] for name in FUNNEL_STAGES]
+    fig, ax = plt.subplots(figsize=(8, 4))
+    bars = ax.barh(STAGE_LABELS[::-1], values[::-1], color="#3d6fb6")
+    for bar, value in zip(bars, values[::-1]):
+        ax.text(bar.get_width() + 0.2, bar.get_y() + bar.get_height() / 2, str(value), va="center")
+    ax.set_xlabel("candidate tasks")
+    ax.set_title("Validation funnel")
+    ax.set_xlim(0, max(values + [1]) * 1.12)
+    fig.tight_layout()
+    fig.savefig(out, dpi=130)
+    plt.close(fig)
+
+
+def chart_pass_at_1(models: Dict[str, dict], out: Path) -> None:
+    names = list(models)
+    fig, ax = plt.subplots(figsize=(8, 4))
+    groups = ["overall"] + DIFFICULTIES
+    width = 0.8 / max(len(names), 1)
+    for i, name in enumerate(names):
+        stats = models[name]
+        values = [stats["pass_at_1"]] + [(stats["by_difficulty"].get(d) or {}).get("pass_at_1") or 0 for d in DIFFICULTIES]
+        xs = [j + i * width for j in range(len(groups))]
+        bars = ax.bar(xs, values, width, label=name)
+        for bar, value in zip(bars, values):
+            ax.text(bar.get_x() + bar.get_width() / 2, value + 0.01, f"{value:.2f}", ha="center", fontsize=8)
+    ax.set_xticks([j + width * (len(names) - 1) / 2 for j in range(len(groups))], groups)
+    ax.set_ylim(0, 1.3)
+    ax.set_ylabel("Pass@1")
+    ax.set_title("Pass@1 by model and difficulty")
+    ax.legend(ncol=3, loc="upper center")
+    fig.tight_layout()
+    fig.savefig(out, dpi=130)
+    plt.close(fig)
+
+
+def chart_diversity(tasks: List[dict], out: Path) -> None:
+    table = diversity(tasks)
+    cats = sorted(table)
+    fig, ax = plt.subplots(figsize=(8, max(3, 0.35 * len(cats) + 1)))
+    left = [0] * len(cats)
+    for d in DIFFICULTIES:
+        counts = [len(table[c][d]) for c in cats]
+        ax.barh(cats, counts, left=left, color=COLORS[d], label=d)
+        left = [a + b for a, b in zip(left, counts)]
+    ax.set_xlabel("saved tasks")
+    ax.set_title("Task diversity: type x difficulty")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(out, dpi=130)
+    plt.close(fig)
+
+
+# ----------------------------------------------------------------------------- html
+def _img(path: Path, alt: str) -> str:
+    return f'<img alt="{html.escape(alt)}" src="data:image/png;base64,{base64.b64encode(path.read_bytes()).decode()}">'
+
+
+def _table(headers: List[str], rows: List[List[str]]) -> str:
+    head = "".join(f"<th>{html.escape(h)}</th>" for h in headers)
+    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in rows)
+    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+
+
+def _stats(tasks: List[dict]) -> Dict[str, object]:
+    scores = [t["validation"]["mutation_score"] for t in tasks if t["validation"]["mutation_score"] is not None]
+    return {
+        "saved": len(tasks), "mutation_avg": round(mean(scores), 3) if scores else None, "mutation_scored": len(scores),
+        "repaired": sum(1 for t in tasks if t["validation"]["repair_attempts_used"] > 0),
+        "flaky_all_identical": all(t["validation"]["flaky_runs_identical"] for t in tasks) if tasks else False,
+        "difficulties": sorted({t["difficulty"] for t in tasks}),
+    }
+
+
+def build_report(results_dir: Path, tasks_dir: Path) -> Path:
+    results_dir.mkdir(parents=True, exist_ok=True)
+    records, tasks = load_generation(results_dir), load_tasks(tasks_dir)
+    counts = funnel_counts(records)
+    eval_path = results_dir / "eval.json"
+    evaluation: Optional[dict] = json.loads(eval_path.read_text()) if eval_path.exists() else None
+    chart_funnel(counts, results_dir / "funnel.png")
+    chart_diversity(tasks, results_dir / "diversity.png")
+    if evaluation:
+        chart_pass_at_1(evaluation["models"], results_dir / "pass_at_1.png")
+    stats = _stats(tasks)
+
+    parts = ["<!doctype html><html><head><meta charset='utf-8'><title>coding-task-factory report</title><style>"
+             "body{font-family:system-ui,sans-serif;max-width:1000px;margin:2rem auto;padding:0 1rem;color:#1d2330}"
+             "table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem}th,td{border:1px solid #d5d9e2;padding:.35rem .5rem;text-align:left;vertical-align:top}"
+             "th{background:#f0f3f9}img{max-width:100%}.cards{display:flex;gap:1rem;flex-wrap:wrap}.card{border:1px solid #d5d9e2;border-radius:8px;padding:.6rem 1rem}"
+             ".card b{display:block;font-size:1.5rem}code{background:#f0f3f9;padding:0 .25rem}</style></head><body>",
+             "<h1>coding-task-factory: results</h1>"]
+    parts.append("<div class='cards'>" + "".join(
+        f"<div class='card'><b>{value}</b>{label}</div>" for value, label in [
+            (f"{counts['saved']} / {counts['generated']}", "tasks saved / generated"),
+            (stats["mutation_avg"] if stats["mutation_avg"] is not None else "n/a", f"average mutation score ({stats['mutation_scored']} scored tasks)"),
+            ("yes" if stats["flaky_all_identical"] else "no", "all saved tasks give identical results over repeated runs"),
+            (stats["repaired"], "saved tasks that needed the repair loop"),
+            (", ".join(stats["difficulties"]) or "none", "difficulty levels")]) + "</div>")
+
+    parts.append("<h2>1. Validation funnel</h2>")
+    parts.append(_img(results_dir / "funnel.png", "validation funnel"))
+    parts.append(_table(["Stage", "Candidates"], [[html.escape(n.replace("_", " / ")), str(counts[n])] for n in FUNNEL_STAGES]))
+    lost = [r for r in records if r["status"] != "saved"]
+    if lost:
+        parts.append("<p>Candidates that were not saved:</p>" + _table(
+            ["Task", "Outcome", "Stopped at", "Repair attempts", "Detail"],
+            [[html.escape(r["task_id"]), r["status"], html.escape(str(r["failed_check"])), str(r["repair_attempts_used"]), html.escape(r["note"])] for r in lost]))
+
+    parts.append("<h2>2. Diversity: type x difficulty x files</h2>")
+    parts.append(_img(results_dir / "diversity.png", "diversity"))
+    table = diversity(tasks)
+    rows = []
+    for category in sorted(table):
+        cells = []
+        for d in DIFFICULTIES:
+            items = table[category][d]
+            files = sorted({Path(f).name for t in items for f in t["target_files"]})
+            cells.append(f"{len(items)}<br><small>{html.escape(', '.join(files))}</small>" if items else "-")
+        rows.append([f"<code>{html.escape(category)}</code>", *cells, str(sum(len(table[category][d]) for d in DIFFICULTIES))])
+    parts.append(_table(["Task type", *DIFFICULTIES, "total"], rows))
+    for track, label in (("A", "Track A (feature / edge case)"), ("B", "Track B (bug injection)")):
+        sub = [t for t in tasks if t["track"] == track]
+        parts.append(f"<p>{label}: {len(sub)} tasks over {len({f for t in sub for f in t['target_files']})} distinct target files and {len({t['category'] for t in sub})} task types.</p>")
+
+    parts.append("<h2>3. Benchmark: Pass@1</h2>")
+    if evaluation:
+        parts.append(_img(results_dir / "pass_at_1.png", "Pass@1"))
+        parts.append(_table(
+            ["Model", "Pass@1", *DIFFICULTIES, "Track A", "Track B", "Failure types"],
+            [[html.escape(name), f"{s['pass_at_1']:.2f} ({s['passed']}/{s['n']})",
+              *[f"{s['by_difficulty'][d]['pass_at_1']:.2f} ({s['by_difficulty'][d]['passed']}/{s['by_difficulty'][d]['n']})" if d in s["by_difficulty"] else "-" for d in DIFFICULTIES],
+              *[f"{s['by_track'][t]['pass_at_1']:.2f}" if t in s["by_track"] else "-" for t in ("A", "B")],
+              html.escape(", ".join(f"{k}: {v}" for k, v in s["failure_types"].items()) or "none")] for name, s in evaluation["models"].items()]))
+        parts.append("<p><small>The mock-* models are simulations (they know the reference patch and succeed with a difficulty-dependent probability); "
+                     "they show that the benchmark separates strong from weak solvers. Use <code>--models groq:&lt;model&gt;,gemini:&lt;model&gt;</code> with API keys for real models.</small></p>")
+    else:
+        parts.append("<p>No evaluation yet. Run <code>python main.py eval</code>.</p>")
+
+    parts.append("<h2>4. Saved tasks</h2>")
+    parts.append(_table(
+        ["Task", "Track", "Difficulty", "Type", "Files", "Mutation score", "Repairs", "Time (s)"],
+        [[html.escape(t["task_id"]), t["track"], t["difficulty"], html.escape(t["category"]), html.escape(", ".join(t["target_files"])),
+          "n/a" if t["validation"]["mutation_score"] is None else f"{t['validation']['mutation_score']:.2f}",
+          str(t["validation"]["repair_attempts_used"]), f"{t['validation']['execution_time_sec']:.1f}"] for t in tasks]))
+    parts.append("</body></html>")
+    out = results_dir / "report.html"
+    out.write_text("\n".join(parts))
+    return out
+
+
+def final_summary(results_dir: Path, tasks_dir: Path) -> str:
+    records, tasks = load_generation(results_dir), load_tasks(tasks_dir)
+    counts, stats = funnel_counts(records), _stats(tasks)
+    eval_path = results_dir / "eval.json"
+    models = json.loads(eval_path.read_text())["models"] if eval_path.exists() else {}
+    by_track = {t: sum(1 for x in tasks if x["track"] == t) for t in ("A", "B")}
+    lines = [
+        "=" * 64, "FINAL SUMMARY",
+        f"tasks generated: {counts['generated']}   saved: {counts['saved']}  (Track A {by_track['A']}, Track B {by_track['B']})",
+        "funnel: " + " -> ".join(f"{n} {counts[n]}" for n in FUNNEL_STAGES),
+        f"difficulty levels among saved tasks: {', '.join(stats['difficulties'])}",
+        f"average mutation score: {stats['mutation_avg']} over {stats['mutation_scored']} scored tasks   repaired tasks: {stats['repaired']}   flaky-free: {stats['flaky_all_identical']}",
+    ]
+    lines += [f"Pass@1 {name}: {s['pass_at_1']:.2f} ({s['passed']}/{s['n']})" for name, s in models.items()]
+    return "\n".join(lines)

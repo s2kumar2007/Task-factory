@@ -1,0 +1,17 @@
+diff --git a/shop/orders.py b/shop/orders.py
+--- a/shop/orders.py
++++ b/shop/orders.py
+@@ -58,6 +58,13 @@
+         order.status = "cancelled"
+         return order
+ 
++    def refund_cents(self, order_id: int) -> int:
++        """Amount to refund for a cancelled order (its full total)."""
++        order = self.get_order(order_id)
++        if order.status != "cancelled":
++            raise OrderError("only cancelled orders can be refunded")
++        return order.total_cents
++
+     def ship_order(self, order_id: int) -> Order:
+         order = self.get_order(order_id)
+         if order.status != "placed":
