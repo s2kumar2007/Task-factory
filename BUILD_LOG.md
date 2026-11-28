@@ -40,3 +40,12 @@
   - "Assertion failure" = junit failure message starting with `assert`, `AssertionError` or `Failed:` (pytest.fail / DID NOT RAISE). Any other exception type, any collection error and any timeout fails Gate 1.
   - Gate 3 runs the repo's `tests/` directory (without test_task.py).
   - `validate` accepts any folder with prompt.md, solution.patch, test_task.py (and bug.patch for Track B).
+
+## Phase 6: repair loop, bug injection, task bank
+- Built: src/mutator.py (AST site finder + exact text replacement: off-by-one, flipped-comparison, swapped-bool-op, removed-none-check, wrong-constant, plus arithmetic-swap for scoring), Track B in src/generator.py (buggy code = starting state via `bug.patch`, reference solution = diff back to the original, LLM/mock writes a symptom-only bug report and the test), 20 mock bug-report probes, src/healer.py (max 2 repair attempts, every attempt logged to logs/repairs.jsonl, discard if still failing), src/bank.py (tasks/<id>/ with prompt.md, solution.patch, test_task.py, metadata.json; duplicate = same target files + category, or TF-IDF prompt similarity > 0.8), src/pipeline.py (generate -> validate with repair -> diversity filter -> save, funnel records in results/generation_log.json), full `generate` command.
+- Test result: 110 passed, 1 skipped (Docker). Example run `python main.py generate --track both --n 10 --seed 42`: 20 generated -> 18 saved; 1 task discarded after 2 failed repairs (simulated unrepairable model mistake), 1 near-duplicate rejected by the TF-IDF filter, 6 tasks repaired after a first-attempt mistake.
+- Assumptions / notes:
+  - Track B tasks carry an extra file `bug.patch` (applied to the base repo to create the buggy starting state); `solution.patch` is relative to that buggy state.
+  - The mock provider simulates model mistakes (about 1 in 5 first attempts is flawed: always-passing test, import error, or a patch that does not apply; a few are never repaired) so the healer has real work. `mock-clean` is a fault-free variant used by unit tests.
+  - Track B tests use `expect_error` / `must_run` (added to the test prelude) so wrong results and wrong exceptions are assertion-style failures for Gate 1.
+  - `generate` does not wipe tasks/; the same task id overwrites itself (idempotent). `run-all` will start from an empty bank.

@@ -10,7 +10,7 @@ from src.sandbox import Sandbox
 
 REPO = Path(__file__).resolve().parents[1] / "repos" / "sample-shop-api"
 BOX = Sandbox(mode="local")
-MOCK = LLMClient("mock")
+MOCK = LLMClient("mock", "mock-clean")
 
 
 @pytest.fixture(scope="module")

@@ -6,6 +6,7 @@ Track B and the simulated benchmark models are added in later phases.
 """
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Tuple
@@ -723,7 +724,7 @@ def supported_slots(track: str) -> List[str]:
     return [s.slot for s in A_SPECS] if track == "A" else []
 
 
-def mock_generate_a(ctx: dict) -> dict:
+def _clean_a(ctx: dict) -> dict:
     """Return the canned Track A bundle for ctx['slot'], diffed against the real repo files."""
     spec = SPEC_BY_SLOT[ctx["slot"]]
     repo = Path(ctx["repo"])
@@ -731,3 +732,599 @@ def mock_generate_a(ctx: dict) -> dict:
     after = spec.edit(before)
     patch = "".join(make_diff(p, before[p], after[p]) for p in spec.files)
     return {"prompt_md": spec.prompt, "solution_patch": patch, "test_code": spec.tests}
+
+
+# ------------------------------------------------------------------------------ Track B probes
+@dataclass(frozen=True)
+class BProbe:
+    title: str
+    observed: str
+    expected: str
+    tests: str
+
+
+ORDER_FIXTURE = '''from shop.cart import Cart
+from shop.inventory import Inventory
+from shop.models import InvalidCouponError, OrderError, OutOfStockError, Product
+from shop.orders import OrderService
+from shop.users import UserRegistry
+
+
+def make_service(prior_orders=0):
+    users = UserRegistry()
+    user = users.register("a@shop.com", "Ann")
+    user.order_count = prior_orders
+    catalog = {"A": Product("A", "Alpha", 1000), "B": Product("B", "Beta", 250)}
+    return OrderService(catalog, Inventory({"A": 10, "B": 40}), users)
+
+
+def cart_of(**items):
+    cart = Cart()
+    for sku, qty in items.items():
+        cart.add(sku, qty)
+    return cart
+'''
+
+B_PROBES: Dict[str, BProbe] = {
+    "pricing:bulk_discount_percent": BProbe(
+        "Bulk discount tiers are wrong",
+        "Large orders sometimes get the wrong bulk discount: customers at the edge of a tier report paying more (or less) than the price list says.",
+        "Orders of 10 to 24 items get 5% off, orders of 25 or more get 10% off, smaller orders get nothing.",
+        '''from shop import pricing
+
+
+def test_below_first_tier_has_no_discount():
+    assert must_run(pricing.bulk_discount_percent, 1) == 0
+    assert must_run(pricing.bulk_discount_percent, 9) == 0
+
+
+def test_first_tier_boundaries():
+    assert must_run(pricing.bulk_discount_percent, 10) == 5
+    assert must_run(pricing.bulk_discount_percent, 24) == 5
+
+
+def test_second_tier_boundaries():
+    assert must_run(pricing.bulk_discount_percent, 25) == 10
+    assert must_run(pricing.bulk_discount_percent, 100) == 10
+'''),
+    "pricing:apply_percent_discount": BProbe(
+        "Percentage discounts give the wrong price",
+        "Discounted prices are off for some percentages, and out-of-range percentages are not always refused.",
+        "The discount is the percentage of the amount rounded down, subtracted from the amount. 0% and 100% are valid; anything outside 0-100 is rejected as an invalid coupon.",
+        '''from shop import pricing
+from shop.models import InvalidCouponError
+
+
+def test_typical_discounts():
+    assert must_run(pricing.apply_percent_discount, 1000, 50) == 500
+    assert must_run(pricing.apply_percent_discount, 1000, 33) == 670
+    assert must_run(pricing.apply_percent_discount, 999, 10) == 900
+    assert must_run(pricing.apply_percent_discount, 1, 50) == 1
+
+
+def test_boundary_percentages_are_valid():
+    assert must_run(pricing.apply_percent_discount, 1000, 0) == 1000
+    assert must_run(pricing.apply_percent_discount, 1000, 100) == 0
+
+
+def test_out_of_range_percentages_rejected():
+    expect_error(InvalidCouponError, pricing.apply_percent_discount, 1000, 101)
+    expect_error(InvalidCouponError, pricing.apply_percent_discount, 1000, -1)
+'''),
+    "pricing:apply_coupon": BProbe(
+        "Coupons misbehave at checkout",
+        "Checkout totals are wrong for some coupon codes, and orders placed without any coupon sometimes fail.",
+        "No coupon leaves the amount unchanged; SAVE10 and SAVE20 take 10% and 20% off; FLAT5 takes 5.00 off but never goes below zero; unknown codes are rejected as invalid coupons.",
+        '''from shop import pricing
+from shop.models import InvalidCouponError
+
+
+def test_no_coupon_leaves_amount_unchanged():
+    assert must_run(pricing.apply_coupon, 1000, None) == 1000
+
+
+def test_percent_coupons():
+    assert must_run(pricing.apply_coupon, 1000, "SAVE10") == 900
+    assert must_run(pricing.apply_coupon, 1000, "SAVE20") == 800
+
+
+def test_flat_coupon_never_goes_negative():
+    assert must_run(pricing.apply_coupon, 1000, "FLAT5") == 500
+    assert must_run(pricing.apply_coupon, 500, "FLAT5") == 0
+    assert must_run(pricing.apply_coupon, 300, "FLAT5") == 0
+    assert must_run(pricing.apply_coupon, 501, "FLAT5") == 1
+
+
+def test_unknown_coupon_rejected():
+    expect_error(InvalidCouponError, pricing.apply_coupon, 1000, "NOPE")
+'''),
+    "pricing:calculate_tax": BProbe(
+        "Tax amounts are off by a cent",
+        "Invoices show tax that is slightly wrong; the difference appears on certain totals and when a custom rate is used.",
+        "Tax is amount x rate / 100 rounded half up to a whole cent; the default rate is 8%.",
+        '''from shop import pricing
+
+
+def test_default_rate():
+    assert must_run(pricing.calculate_tax, 1000) == 80
+    assert must_run(pricing.calculate_tax, 0) == 0
+
+
+def test_rounding_half_up():
+    assert must_run(pricing.calculate_tax, 1006) == 80
+    assert must_run(pricing.calculate_tax, 1007) == 81
+    assert must_run(pricing.calculate_tax, 1, 50) == 1
+    assert must_run(pricing.calculate_tax, 1, 49) == 0
+
+
+def test_custom_rate():
+    assert must_run(pricing.calculate_tax, 1000, 10) == 100
+    assert must_run(pricing.calculate_tax, 1005, 10) == 101
+    assert must_run(pricing.calculate_tax, 1000, 0) == 0
+'''),
+    "pricing:shipping_cents": BProbe(
+        "Shipping charges are wrong around the free-shipping limit",
+        "Some orders are charged shipping when they should ship free, and empty orders sometimes show a shipping fee.",
+        "Empty orders pay nothing; orders under 50.00 pay a flat 4.99; orders of 50.00 or more ship free.",
+        '''from shop import pricing
+
+
+def test_empty_order_ships_free():
+    assert must_run(pricing.shipping_cents, 0) == 0
+
+
+def test_small_orders_pay_flat_rate():
+    assert must_run(pricing.shipping_cents, 1) == 499
+    assert must_run(pricing.shipping_cents, 4999) == 499
+
+
+def test_large_orders_ship_free():
+    assert must_run(pricing.shipping_cents, 5000) == 0
+    assert must_run(pricing.shipping_cents, 5001) == 0
+    assert must_run(pricing.shipping_cents, 100000) == 0
+'''),
+    "pricing:loyalty_discount_percent": BProbe(
+        "Loyalty members get the wrong discount",
+        "Members report that their tier discount on the order total does not match the loyalty programme.",
+        "Bronze gets 0%, silver 3%, gold 5%; unknown tiers get nothing.",
+        '''from shop import pricing
+
+
+def test_tier_discounts():
+    assert must_run(pricing.loyalty_discount_percent, "bronze") == 0
+    assert must_run(pricing.loyalty_discount_percent, "silver") == 3
+    assert must_run(pricing.loyalty_discount_percent, "gold") == 5
+
+
+def test_unknown_tier_gets_nothing():
+    assert must_run(pricing.loyalty_discount_percent, "platinum") == 0
+    assert must_run(pricing.loyalty_discount_percent, "") == 0
+'''),
+    "pricing:subtotal": BProbe(
+        "Order subtotal does not add up",
+        "The subtotal shown before discounts differs from the sum of the line prices.",
+        "The subtotal is the sum of unit price times quantity over all lines; no lines means 0.",
+        '''from shop import pricing
+
+
+def test_sum_of_lines():
+    assert must_run(pricing.subtotal, [(100, 2), (250, 1)]) == 450
+    assert must_run(pricing.subtotal, [(5, 3)]) == 15
+
+
+def test_empty_and_zero_quantity():
+    assert must_run(pricing.subtotal, []) == 0
+    assert must_run(pricing.subtotal, [(5, 0), (7, 1)]) == 7
+'''),
+    "inventory:Inventory.add_stock": BProbe(
+        "Receiving stock produces wrong counts",
+        "After receiving a delivery for a brand-new product the stock count is wrong, and zero-unit deliveries are accepted.",
+        "Adding stock increases the count by exactly that many units (starting from 0 for new SKUs); quantities of 0 or less are rejected.",
+        '''from shop.inventory import Inventory
+from shop.models import InvalidQuantityError
+
+
+def test_new_sku_starts_from_zero():
+    inv = Inventory()
+    must_run(inv.add_stock, "N", 3)
+    assert inv.get_stock("N") == 3
+
+
+def test_stock_accumulates():
+    inv = Inventory({"A": 2})
+    must_run(inv.add_stock, "A", 5)
+    assert inv.get_stock("A") == 7
+
+
+def test_non_positive_quantities_rejected():
+    inv = Inventory()
+    expect_error(InvalidQuantityError, inv.add_stock, "A", 0)
+    expect_error(InvalidQuantityError, inv.add_stock, "A", -2)
+    must_run(inv.add_stock, "A", 1)
+    assert inv.get_stock("A") == 1
+'''),
+    "inventory:Inventory.is_available": BProbe(
+        "Availability check disagrees with the stock level",
+        "Products with exactly the requested number of units are sometimes shown as unavailable (or unavailable ones as available).",
+        "A product is available when the stock is at least the requested quantity; unknown products are not available.",
+        '''from shop.inventory import Inventory
+
+
+def test_exact_stock_is_available():
+    inv = Inventory({"A": 3})
+    assert must_run(inv.is_available, "A", 3) is True
+    assert must_run(inv.is_available, "A", 1) is True
+
+
+def test_more_than_stock_is_not_available():
+    inv = Inventory({"A": 3})
+    assert must_run(inv.is_available, "A", 4) is False
+    assert must_run(inv.is_available, "MISSING", 1) is False
+'''),
+    "inventory:Inventory.remove_stock": BProbe(
+        "Removing stock behaves incorrectly at the edges",
+        "Selling the last units of a product fails, and invalid removal amounts are not always refused.",
+        "Removing up to the available units works (leaving the rest), removing more raises an out-of-stock error and leaves stock untouched, and quantities of 0 or less are rejected.",
+        '''from shop.inventory import Inventory
+from shop.models import InvalidQuantityError, OutOfStockError
+
+
+def test_removing_all_units_is_allowed():
+    inv = Inventory({"A": 3})
+    must_run(inv.remove_stock, "A", 3)
+    assert inv.get_stock("A") == 0
+
+
+def test_partial_removal_leaves_the_rest():
+    inv = Inventory({"A": 5})
+    must_run(inv.remove_stock, "A", 2)
+    assert inv.get_stock("A") == 3
+
+
+def test_too_many_units_rejected_without_change():
+    inv = Inventory({"A": 3})
+    expect_error(OutOfStockError, inv.remove_stock, "A", 4)
+    assert inv.get_stock("A") == 3
+
+
+def test_non_positive_quantities_rejected():
+    inv = Inventory({"A": 3})
+    expect_error(InvalidQuantityError, inv.remove_stock, "A", 0)
+    expect_error(InvalidQuantityError, inv.remove_stock, "A", -1)
+'''),
+    "inventory:Inventory.low_stock": BProbe(
+        "Low-stock report lists the wrong products",
+        "The low-stock report misses products that are exactly at the warning level or includes healthy ones.",
+        "Products with stock at or below the threshold (default 5) are listed alphabetically; products above it are not.",
+        '''from shop.inventory import Inventory
+
+
+def test_default_threshold_includes_boundary():
+    inv = Inventory({"B": 5, "A": 6, "C": 4, "D": 0})
+    assert must_run(inv.low_stock) == ["B", "C", "D"]
+
+
+def test_custom_threshold():
+    inv = Inventory({"A": 1, "B": 2, "C": 3})
+    assert must_run(inv.low_stock, 2) == ["A", "B"]
+    assert must_run(inv.low_stock, 0) == []
+
+
+def test_sorted_output():
+    inv = Inventory({"Z": 1, "M": 1, "A": 1})
+    assert must_run(inv.low_stock) == ["A", "M", "Z"]
+'''),
+    "cart:Cart.add": BProbe(
+        "Adding items to the cart gives wrong quantities",
+        "Quantities in the cart are sometimes off, and adding zero or negative quantities is accepted.",
+        "Adding an item puts exactly that quantity in the cart (default 1) and adds to existing quantities; quantities of 0 or less are rejected.",
+        '''from shop.cart import Cart
+from shop.models import InvalidQuantityError
+
+
+def test_new_item_has_exact_quantity_and_default_is_one():
+    cart = Cart()
+    must_run(cart.add, "A", 3)
+    must_run(cart.add, "B")
+    assert cart.items() == {"A": 3, "B": 1}
+
+
+def test_quantities_accumulate():
+    cart = Cart()
+    must_run(cart.add, "A", 2)
+    must_run(cart.add, "A", 4)
+    assert cart.items() == {"A": 6}
+
+
+def test_non_positive_quantities_rejected():
+    cart = Cart()
+    expect_error(InvalidQuantityError, cart.add, "A", 0)
+    expect_error(InvalidQuantityError, cart.add, "A", -1)
+    assert cart.is_empty()
+'''),
+    "cart:Cart.update_quantity": BProbe(
+        "Changing a quantity in the cart misbehaves",
+        "Setting a new quantity sometimes removes the item, keeps the old amount or accepts invalid values.",
+        "Setting a quantity replaces the old one; 0 removes the item; negative quantities and items not in the cart are rejected.",
+        '''from shop.cart import Cart
+from shop.models import InvalidQuantityError, ShopError
+
+
+def make():
+    cart = Cart()
+    cart.add("A", 2)
+    return cart
+
+
+def test_positive_quantity_replaces_old_one():
+    cart = make()
+    must_run(cart.update_quantity, "A", 7)
+    assert cart.items() == {"A": 7}
+    must_run(cart.update_quantity, "A", 1)
+    assert cart.items() == {"A": 1}
+
+
+def test_zero_removes_item():
+    cart = make()
+    must_run(cart.update_quantity, "A", 0)
+    assert cart.items() == {}
+
+
+def test_invalid_updates_rejected():
+    cart = make()
+    expect_error(InvalidQuantityError, cart.update_quantity, "A", -1)
+    expect_error(ShopError, cart.update_quantity, "Z", 1)
+    expect_error(ShopError, cart.update_quantity, "Z", 0)
+    assert cart.items() == {"A": 2}
+'''),
+    "cart:Cart.line_prices": BProbe(
+        "Cart pricing breaks for unknown products",
+        "Pricing a cart that contains a product missing from the catalogue crashes with a confusing error instead of a clear shop error.",
+        "Known products produce (unit price, quantity) lines ordered by SKU; unknown products raise a shop error.",
+        '''from shop.cart import Cart
+from shop.models import Product, ShopError
+
+CATALOG = {"A": Product("A", "Alpha", 100), "B": Product("B", "Beta", 200)}
+
+
+def test_lines_are_ordered_by_sku():
+    cart = Cart()
+    cart.add("B", 1)
+    cart.add("A", 2)
+    assert must_run(cart.line_prices, CATALOG) == [(100, 2), (200, 1)]
+
+
+def test_unknown_product_raises_shop_error():
+    cart = Cart()
+    cart.add("A")
+    cart.add("Z")
+    expect_error(ShopError, cart.line_prices, CATALOG)
+'''),
+    "users:validate_email": BProbe(
+        "Email validation accepts or rejects the wrong addresses",
+        "Sign-ups with malformed addresses go through, while some normal addresses are refused.",
+        "An address needs text before one @ and a domain containing a dot; empty strings and addresses missing either part are invalid.",
+        '''from shop.users import validate_email
+
+
+def test_valid_addresses():
+    assert must_run(validate_email, "a@b.co") is True
+    assert must_run(validate_email, "first.last@shop.example.com") is True
+
+
+def test_missing_parts_are_invalid():
+    assert must_run(validate_email, "") is False
+    assert must_run(validate_email, "plain") is False
+    assert must_run(validate_email, "@shop.com") is False
+    assert must_run(validate_email, "a@shop") is False
+    assert must_run(validate_email, "a@") is False
+'''),
+    "users:loyalty_tier": BProbe(
+        "Customers land in the wrong loyalty tier",
+        "Customers with exactly 5 or 20 orders are shown the wrong tier compared with the loyalty programme rules.",
+        "Fewer than 5 orders is bronze, 5 to 19 is silver, 20 or more is gold.",
+        '''from shop.users import loyalty_tier
+
+
+def test_bronze_range():
+    assert must_run(loyalty_tier, 0) == "bronze"
+    assert must_run(loyalty_tier, 4) == "bronze"
+
+
+def test_silver_range():
+    assert must_run(loyalty_tier, 5) == "silver"
+    assert must_run(loyalty_tier, 19) == "silver"
+
+
+def test_gold_range():
+    assert must_run(loyalty_tier, 20) == "gold"
+    assert must_run(loyalty_tier, 21) == "gold"
+'''),
+    "users:UserRegistry.register": BProbe(
+        "Registration creates wrong or duplicate accounts",
+        "New accounts get unexpected ids or addresses, and the same email can sometimes register twice.",
+        "Emails are stored lower-case, ids count up from 1, an already registered email (any casing) or an invalid email is rejected.",
+        '''from shop.models import UserError
+from shop.users import UserRegistry
+
+
+def test_ids_count_up_and_emails_are_lowercased():
+    reg = UserRegistry()
+    first = must_run(reg.register, "Ann@Shop.com", "Ann")
+    second = must_run(reg.register, "bob@shop.com", "Bob")
+    assert (first.user_id, first.email, second.user_id) == (1, "ann@shop.com", 2)
+
+
+def test_duplicate_email_rejected_in_any_casing():
+    reg = UserRegistry()
+    must_run(reg.register, "a@shop.com", "Ann")
+    expect_error(UserError, reg.register, "A@SHOP.com", "Other")
+    expect_error(UserError, reg.register, "a@shop.com", "Other")
+    assert must_run(reg.register, "b@shop.com", "Bob").user_id == 2
+
+
+def test_invalid_email_rejected_without_using_an_id():
+    reg = UserRegistry()
+    expect_error(UserError, reg.register, "nope", "Bad")
+    assert must_run(reg.register, "a@shop.com", "Ann").user_id == 1
+'''),
+    "orders:OrderService.quote": BProbe(
+        "Order totals are wrong in some situations",
+        "The total at checkout differs from the expected price for some combinations of order size, loyalty tier and coupon.",
+        "Total = subtotal, minus bulk discount, minus loyalty discount, minus coupon, plus 8% tax, plus shipping (free from 50.00). Empty carts and unknown coupons are rejected.",
+        ORDER_FIXTURE + '''
+
+def test_single_item_pays_tax_and_shipping():
+    assert must_run(make_service().quote, 1, cart_of(A=1)) == 1579
+
+
+def test_coupon_and_free_shipping():
+    assert must_run(make_service().quote, 1, cart_of(A=5), "SAVE10") == 5359
+
+
+def test_bulk_discount_tiers():
+    assert must_run(make_service().quote, 1, cart_of(B=10)) == 3064
+    assert must_run(make_service().quote, 1, cart_of(B=25)) == 6075
+    assert must_run(make_service().quote, 1, cart_of(B=9)) == 2250 + 180 + 499
+
+
+def test_loyalty_discounts():
+    assert must_run(make_service(5).quote, 1, cart_of(A=1)) == 1547
+    assert must_run(make_service(20).quote, 1, cart_of(A=1)) == 1525
+
+
+def test_invalid_inputs_rejected():
+    expect_error(OrderError, make_service().quote, 1, Cart())
+    expect_error(InvalidCouponError, make_service().quote, 1, cart_of(A=1), "NOPE")
+'''),
+    "orders:OrderService.place_order": BProbe(
+        "Placing an order leaves the shop in an inconsistent state",
+        "After checkout the stock levels, the cart or the customer's order count are sometimes wrong, and over-selling is not always prevented.",
+        "A successful order removes the ordered units from stock, empties the cart, counts towards the customer's orders and gets ids from 1000 upwards; if any item is out of stock nothing changes.",
+        ORDER_FIXTURE + '''
+
+def test_successful_order_updates_everything():
+    service = make_service()
+    cart = cart_of(A=2, B=3)
+    order = must_run(service.place_order, 1, cart)
+    assert order.order_id == 1000 and order.status == "placed" and order.items == {"A": 2, "B": 3}
+    assert service.inventory.get_stock("A") == 8 and service.inventory.get_stock("B") == 37
+    assert cart.is_empty() and service.users.get(1).order_count == 1
+
+
+def test_ids_increase():
+    service = make_service()
+    first = must_run(service.place_order, 1, cart_of(B=1))
+    second = must_run(service.place_order, 1, cart_of(B=1))
+    assert (first.order_id, second.order_id) == (1000, 1001)
+
+
+def test_ordering_exactly_the_stock_is_allowed():
+    service = make_service()
+    must_run(service.place_order, 1, cart_of(A=10))
+    assert service.inventory.get_stock("A") == 0
+
+
+def test_out_of_stock_changes_nothing():
+    service = make_service()
+    cart = cart_of(A=11, B=1)
+    expect_error(OutOfStockError, service.place_order, 1, cart)
+    assert service.inventory.get_stock("B") == 40 and not cart.is_empty()
+    assert service.users.get(1).order_count == 0
+'''),
+    "orders:OrderService.cancel_order": BProbe(
+        "Cancelling an order does not restore everything",
+        "Cancelled orders do not always return their items to stock, and orders that already shipped can still be cancelled.",
+        "Cancelling a placed order returns all its items to stock and marks it cancelled; cancelling twice or cancelling a shipped order is rejected.",
+        ORDER_FIXTURE + '''
+
+def test_cancel_restocks_and_marks_cancelled():
+    service = make_service()
+    order = service.place_order(1, cart_of(A=3, B=4))
+    result = must_run(service.cancel_order, order.order_id)
+    assert result.status == "cancelled"
+    assert service.inventory.get_stock("A") == 10 and service.inventory.get_stock("B") == 40
+
+
+def test_cannot_cancel_twice():
+    service = make_service()
+    order = service.place_order(1, cart_of(A=1))
+    must_run(service.cancel_order, order.order_id)
+    expect_error(OrderError, service.cancel_order, order.order_id)
+    assert service.inventory.get_stock("A") == 10
+
+
+def test_cannot_cancel_shipped_order():
+    service = make_service()
+    order = service.place_order(1, cart_of(A=1))
+    service.ship_order(order.order_id)
+    expect_error(OrderError, service.cancel_order, order.order_id)
+    assert service.inventory.get_stock("A") == 9
+'''),
+}
+
+
+def supported_slots(track: str) -> List[str]:   # noqa: F811  (extends the Track A version above)
+    return [s.slot for s in A_SPECS] if track == "A" else list(B_PROBES)
+
+
+def _clean_b(ctx: dict) -> dict:
+    probe = B_PROBES[ctx["function_key"]]
+    prompt = (
+        f"# Bug report: {probe.title}\n\n## What happens\n{probe.observed}\n\n## What I expect\n{probe.expected}\n\n"
+        "## Notes\nThis started recently and the shop's existing test suite did not flag it. "
+        "Please find the cause and fix it so that the behaviour described above is correct."
+    )
+    return {"prompt_md": prompt, "test_code": probe.tests}
+
+
+# ------------------------------------------------------------------------------ simulated mistakes (exercise the healer)
+def fault_for(ctx: dict) -> "tuple[str | None, bool]":
+    """Deterministic (fault kind, persistent?) for a slot. ~1 in 5 first attempts is flawed; a few can never be repaired."""
+    if ctx.get("model") == "mock-clean":      # fault-free variant, used by unit tests
+        return None, False
+    h = int(hashlib.sha1(f"faults-v1:{ctx['seed']}:{ctx['slot']}".encode()).hexdigest()[:8], 16)
+    if h % FAULT_PERSISTENT_MOD == 3:
+        return "test_always_passes", True
+    if h % 5 == 0:
+        kinds = ["test_always_passes", "import_error", "bad_patch"] if ctx["track"] == "A" else ["test_always_passes", "import_error"]
+        return kinds[(h // 5) % len(kinds)], False
+    return None, False
+
+
+FAULT_PERSISTENT_MOD = 17
+
+
+def _corrupt(bundle: dict, kind: str) -> dict:
+    bad = dict(bundle)
+    if kind == "test_always_passes":
+        bad["test_code"] = "def test_placeholder():\n    assert True\n"
+    elif kind == "import_error":
+        bad["test_code"] = "from shop.pricing import nonexistent_helper\n\n\n" + bundle["test_code"]
+    elif kind == "bad_patch" and "solution_patch" in bad:
+        lines = bad["solution_patch"].splitlines()
+        i = next((n for n, l in enumerate(lines) if l.startswith(" ") and l.strip()), len(lines) - 1)
+        lines[i] = " # context line that does not exist in the file"
+        bad["solution_patch"] = "\n".join(lines) + "\n"
+    return bad
+
+
+def _generate(ctx: dict) -> dict:
+    clean = _clean_a(ctx) if ctx["track"] == "A" else _clean_b(ctx)
+    kind, _ = fault_for(ctx)
+    return _corrupt(clean, kind) if kind else clean
+
+
+def mock_generate_a(ctx: dict) -> dict:
+    return _generate({**ctx, "track": "A"})
+
+
+def mock_generate_b(ctx: dict) -> dict:
+    return _generate({**ctx, "track": "B"})
+
+
+def mock_repair(ctx: dict) -> dict:
+    """The 'LLM' fixes its earlier mistake, except for persistent faults (it keeps repeating them)."""
+    kind, persistent = fault_for(ctx)
+    clean = _clean_a(ctx) if ctx["track"] == "A" else _clean_b(ctx)
+    return _corrupt(clean, kind) if persistent else clean

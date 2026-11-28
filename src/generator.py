@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from src.llm import LLMClient, LLMError
-from src.sandbox import count_changed_lines, patch_paths
-from src.schemas import Difficulty, LLMOutputError, RepoIndex, TaskBundle, validate_bundle
+from src.mutator import BUG_KINDS, Mutation, apply_mutation, find_mutations
+from src.sandbox import count_changed_lines, make_diff, patch_paths
+from src.schemas import BugReportBundle, Difficulty, LLMOutputError, RepoIndex, TaskBundle, validate_bundle
 
 TEST_PRELUDE = '''import pytest
 
@@ -27,6 +28,17 @@ def must_run(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except Exception as exc:
         pytest.fail(f"{getattr(fn, '__name__', fn)} raised {type(exc).__name__}: {exc}")
+
+
+def expect_error(exc_type, fn, *args, **kwargs):
+    """Assert that fn raises exc_type; any other outcome is a test failure."""
+    try:
+        fn(*args, **kwargs)
+    except exc_type as exc:
+        return exc
+    except Exception as exc:
+        pytest.fail(f"expected {exc_type.__name__}, got {type(exc).__name__}: {exc}")
+    pytest.fail(f"DID NOT RAISE {exc_type.__name__}")
 
 
 '''
@@ -47,8 +59,8 @@ Reply with ONE JSON object and nothing else, with exactly these string keys:
 Rules:
 - prompt_md must name the exact functions/classes/parameters, their signatures, return values and error behaviour, with a few concrete examples.
 - Tests must FAIL on the current repo with an assertion failure and PASS after the patch. Import only modules that exist today.
-  The harness prepends two helpers: require(obj, "name") asserts that a not-yet-implemented attribute exists and returns it;
-  must_run(fn, *args, **kwargs) calls fn and turns unexpected exceptions into test failures. Use them instead of importing or calling new names directly.
+  The harness prepends three helpers: require(obj, "name") asserts that a not-yet-implemented attribute exists and returns it;
+  must_run(fn, *args, **kwargs) calls fn and turns unexpected exceptions into test failures; expect_error(ExcType, fn, *args) asserts that fn raises ExcType. Use them instead of importing or calling new names directly.
 - Every new function/class/parameter/constant name used by the tests must appear in prompt_md.
 - The patch must not break the repo's existing tests, and must not touch tests/. Everything must be deterministic (no clocks, randomness or network).
 """
@@ -111,7 +123,7 @@ def estimate_difficulty(solution_patch: str, test_code: str) -> Difficulty:
     except SyntaxError:
         pass
     score = changed + 6 * max(files - 1, 0) + 4 * max(len(modules) - 1, 0)
-    return Difficulty.easy if score <= 14 else Difficulty.medium if score <= 30 else Difficulty.hard
+    return Difficulty.easy if score <= 6 else Difficulty.medium if score <= 16 else Difficulty.hard
 
 
 # ------------------------------------------------------------------------------ Track A
@@ -163,4 +175,77 @@ def generate_track_a(index: RepoIndex, llm: LLMClient, repo: Path, n: int, seed:
             solution_patch=bundle.solution_patch, test_code=finalize_test_code(bundle.test_code), context=context,
         )
         outcomes.append(GenerationOutcome(task_id, "A", plan.category, plan.slot, candidate))
+    return outcomes
+
+
+# ------------------------------------------------------------------------------ Track B
+SYSTEM_B = """You write realistic bug reports and regression tests for a Python repository into which a bug has been injected.
+Reply with ONE JSON object and nothing else, with exactly these string keys:
+  "prompt_md": a bug report written by a user or QA engineer (Markdown): what happens, what was expected, concrete examples.
+               Describe SYMPTOMS only. Do not name the file, line or cause of the bug and do not suggest the fix.
+  "test_code": pytest test functions that FAIL on the buggy code with an assertion failure and PASS on the original code.
+Use only the repo's existing public API. The harness prepends helpers: require(obj, "name"), must_run(fn, *args, **kwargs)
+(turns unexpected exceptions into test failures) and expect_error(ExcType, fn, *args) (asserts fn raises ExcType).
+Call the code under test through must_run / expect_error so that a wrong result or a wrong exception is an assertion-style failure.
+Tests must be deterministic and cover the boundary values around the bug.
+"""
+
+
+@dataclass
+class BPlan:
+    slot: str            # "<module>:<function>:<kind>"
+    mutation: Mutation
+
+
+def plan_track_b(index: RepoIndex, llm: LLMClient, repo: Path, n: int, seed: int) -> List[BPlan]:
+    """One injected bug per (file, kind) group, chosen with a seeded RNG, in functions the provider can handle."""
+    supported = llm.supported_slots("B")
+    groups: Dict[tuple, List[Mutation]] = {}
+    for module in index.usable_modules():
+        stem = Path(module.path).stem
+        for m in find_mutations((Path(repo) / module.path).read_text(), module.path, BUG_KINDS):
+            if m.function != "<module>" and (supported is None or f"{stem}:{m.function}" in supported):
+                groups.setdefault((module.path, m.kind), []).append(m)
+    rng = random.Random(f"B-{seed}")
+    keys = sorted(groups)
+    rng.shuffle(keys)
+    plans = []
+    for key in keys[:n]:
+        m = rng.choice(groups[key])
+        plans.append(BPlan(f"{Path(m.path).stem}:{m.function}:{m.kind}", m))
+    return plans
+
+
+def build_prompt_b(plan: BPlan, original: str, buggy_diff: str) -> str:
+    return (
+        f"File `{plan.mutation.path}` (original, correct content):\n```python\n{original}```\n\n"
+        f"The injected bug ({plan.mutation.kind}) as a diff:\n```diff\n{buggy_diff}```\n"
+        "Write the bug report and the test now."
+    )
+
+
+def generate_track_b(index: RepoIndex, llm: LLMClient, repo: Path, n: int, seed: int) -> List[GenerationOutcome]:
+    repo = Path(repo).resolve()
+    outcomes: List[GenerationOutcome] = []
+    for plan in plan_track_b(index, llm, repo, n, seed):
+        m = plan.mutation
+        task_id = make_task_id("B", plan.slot.replace(":", "-").replace(".", "-").lower(), seed)
+        original = (repo / m.path).read_text()
+        buggy = apply_mutation(original, m)
+        setup_patch, solution_patch = make_diff(m.path, original, buggy), make_diff(m.path, buggy, original)
+        context = {"track": "B", "slot": plan.slot, "function_key": f"{Path(m.path).stem}:{m.function}", "repo": str(repo),
+                   "seed": seed, "task_id": task_id,
+                   "mutation": {"kind": m.kind, "path": m.path, "function": m.function, "original": m.original, "replacement": m.replacement}}
+        try:
+            raw = llm.complete_json("generate_b", SYSTEM_B, build_prompt_b(plan, original, setup_patch), context)
+            bundle = validate_bundle(raw, BugReportBundle)
+        except (LLMOutputError, LLMError) as exc:
+            outcomes.append(GenerationOutcome(task_id, "B", f"bugfix:{m.kind}", plan.slot, None, str(exc)))
+            continue
+        candidate = Candidate(
+            task_id=task_id, track="B", category=f"bugfix:{m.kind}", slot=plan.slot, target_files=[m.path],
+            prompt_md=bundle.prompt_md, solution_patch=solution_patch, test_code=finalize_test_code(bundle.test_code),
+            setup_patch=setup_patch, context=context,
+        )
+        outcomes.append(GenerationOutcome(task_id, "B", candidate.category, plan.slot, candidate))
     return outcomes

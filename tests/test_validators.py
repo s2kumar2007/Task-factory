@@ -17,7 +17,7 @@ VALIDATOR = Validator(REPO, BOX)
 @pytest.fixture(scope="module")
 def good():
     index = analyze_repo(REPO, BOX)
-    outcomes = generate_track_a(index, LLMClient("mock"), REPO, 14, 42)
+    outcomes = generate_track_a(index, LLMClient("mock", "mock-clean"), REPO, 14, 42)
     return next(o.candidate for o in outcomes if o.slot == "pricing:new-helper")
 
 

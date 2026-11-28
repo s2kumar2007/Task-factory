@@ -14,6 +14,7 @@ from typing import List, Optional
 
 from src.generator import Candidate
 from src.sandbox import PytestResult, Sandbox, run_pytest
+from src.schemas import ValidationSettings
 
 REGRESSION_TARGET = "tests"
 ASSERTION_PREFIXES = ("assert", "AssertionError", "Failed:")   # plain assert, assert with message, pytest.fail / DID NOT RAISE
@@ -59,9 +60,10 @@ def load_task_dir(path: Path, task_id: Optional[str] = None) -> Candidate:
 
 
 class Validator:
-    def __init__(self, repo: Path, box: Sandbox) -> None:
+    def __init__(self, repo: Path, box: Sandbox, settings: Optional[ValidationSettings] = None) -> None:
         self.repo = Path(repo)
         self.box = box
+        self.settings = settings or ValidationSettings()
 
     # -- helpers ----------------------------------------------------------------------
     def _run_test_task(self, task: Candidate, apply_solution: bool) -> "tuple[Optional[PytestResult], str]":
@@ -124,3 +126,7 @@ class Validator:
             if not result.gates[-1].passed:
                 break
         return result
+
+    def validate_all(self, task: Candidate) -> ValidationResult:
+        """Everything that must hold before a task is saved (gates 1-3; extra checks are added in a later phase)."""
+        return self.run_gates(task)

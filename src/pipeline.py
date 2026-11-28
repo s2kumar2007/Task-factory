@@ -1,0 +1,118 @@
+"""Generate -> validate (with repair) -> diversity filter -> save, and the funnel bookkeeping."""
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+from src.analyzer import analyze_repo
+from src.bank import TaskBank
+from src.generator import Candidate, GenerationOutcome, estimate_difficulty, generate_track_a, generate_track_b
+from src.healer import validate_with_repair
+from src.llm import LLMClient
+from src.sandbox import Sandbox
+from src.schemas import Settings, TaskMetadata, Track, ValidationInfo
+from src.validators import ValidationResult, Validator
+
+FUNNEL_STAGES = ["generated", "gate1", "gate2", "gate3", "flaky_mutation", "saved"]
+
+
+@dataclass
+class TaskRecord:
+    task_id: str
+    track: str
+    category: str
+    final_stage: int            # 0 generated, 1 gate1, 2 gate2, 3 gate3, 4 extra checks, 5 saved
+    status: str                 # saved | discarded | duplicate | generation_error
+    failed_check: Optional[str] = None
+    repair_attempts_used: int = 0
+    note: str = ""
+
+
+def stage_of(result: ValidationResult) -> int:
+    if result.passed:
+        return 4
+    leading = 0
+    for name in ("gate1", "gate2", "gate3"):
+        gate = result.get(name)
+        if gate is None or not gate.passed:
+            break
+        leading += 1
+    return leading
+
+
+def funnel(records: List[TaskRecord]) -> Dict[str, int]:
+    return {name: sum(1 for r in records if r.final_stage >= i) for i, name in enumerate(FUNNEL_STAGES)}
+
+
+def build_metadata(cand: Candidate, result: ValidationResult, attempts: int, seconds: float, settings: Settings) -> TaskMetadata:
+    def passed(name: str) -> Optional[bool]:
+        gate = result.get(name)
+        return None if gate is None else gate.passed
+
+    mutation = result.get("mutation")
+    return TaskMetadata(
+        task_id=cand.task_id, repo=Path(settings.repo).name, track=Track(cand.track),
+        difficulty=estimate_difficulty(cand.solution_patch, cand.test_code), category=cand.category,
+        target_files=cand.target_files,
+        validation=ValidationInfo(
+            gate_1_base_fail=passed("gate1"), gate_2_patch_pass=passed("gate2"), gate_3_regression_pass=passed("gate3"),
+            repair_attempts_used=attempts, execution_time_sec=round(seconds, 2),
+            mutation_score=getattr(mutation, "score", None) if mutation else None,
+            flaky_runs_identical=passed("flaky"), interface_check_passed=passed("interface"),
+        ),
+    )
+
+
+def run_generation(
+    settings: Settings, llm: LLMClient, box: Sandbox, repo: Path, tasks_dir: Path, results_dir: Path, logs_dir: Path,
+    tracks: List[str], n: int, seed: int, echo: Callable[[str], None] = print,
+) -> List[TaskRecord]:
+    index = analyze_repo(repo, box)
+    outcomes: List[GenerationOutcome] = []
+    if "A" in tracks:
+        outcomes += generate_track_a(index, llm, repo, n, seed)
+    if "B" in tracks:
+        outcomes += generate_track_b(index, llm, repo, n, seed)
+    validator = Validator(repo, box, settings.validation)
+    bank = TaskBank(tasks_dir, settings.bank.similarity_threshold)
+    log_path = logs_dir / "repairs.jsonl"
+    records: List[TaskRecord] = []
+    for outcome in outcomes:
+        if outcome.candidate is None:
+            records.append(TaskRecord(outcome.task_id, outcome.track, outcome.category, 0, "generation_error", "generation", 0, (outcome.error or "")[:200]))
+            echo(f"  [gen-error] {outcome.task_id}: {outcome.error}")
+            continue
+        start = time.monotonic()
+        repaired = validate_with_repair(outcome.candidate, validator, llm, settings.generation.max_repair_attempts, log_path)
+        cand, result, attempts = repaired.candidate, repaired.result, repaired.attempts_used
+        stage = stage_of(result)
+        if not result.passed:
+            failure = result.first_failure
+            records.append(TaskRecord(cand.task_id, cand.track, cand.category, stage, "discarded", failure.name, attempts, failure.detail.splitlines()[0][:160]))
+            echo(f"  [discarded] {cand.task_id}: {failure.name} after {attempts} repair attempt(s)")
+            continue
+        duplicate = bank.check_duplicate(cand)
+        if duplicate:
+            records.append(TaskRecord(cand.task_id, cand.track, cand.category, stage, "duplicate", "diversity", attempts, duplicate))
+            echo(f"  [duplicate] {cand.task_id}: {duplicate}")
+            continue
+        meta = build_metadata(cand, result, attempts, time.monotonic() - start, settings)
+        bank.save(cand, meta)
+        records.append(TaskRecord(cand.task_id, cand.track, cand.category, 5, "saved", None, attempts))
+        echo(f"  [saved] {cand.task_id:<52} {meta.difficulty.value:<7} repairs={attempts}")
+    save_generation_log(results_dir, records, tracks, seed)
+    return records
+
+
+def save_generation_log(results_dir: Path, records: List[TaskRecord], tracks: List[str], seed: int) -> None:
+    """results/generation_log.json keeps the latest records per track so `report` can build the funnel."""
+    results_dir.mkdir(parents=True, exist_ok=True)
+    path = results_dir / "generation_log.json"
+    data = json.loads(path.read_text()) if path.exists() else {}
+    for track in tracks:
+        data[track] = [asdict(r) for r in records if r.track == track]
+    data["seed"] = seed
+    path.write_text(json.dumps(data, indent=2, sort_keys=True))

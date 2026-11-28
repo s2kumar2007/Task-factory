@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 
 from src.analyzer import analyze_repo
-from src.generator import estimate_difficulty, generate_track_a
 from src.llm import LLMClient
 from src.sandbox import Sandbox
 from src.validators import Validator, load_task_dir
@@ -43,32 +42,22 @@ def cmd_analyze(args, settings: Settings) -> int:
 
 
 def cmd_generate(args, settings: Settings) -> int:
+    from src.pipeline import FUNNEL_STAGES, funnel, run_generation
+
     box, llm = make_sandbox(settings), make_llm(settings)
-    repo = resolve(settings.repo)
-    index = analyze_repo(repo, box)
-    if args.track in ("B", "both"):
-        print("note: Track B is added in a later phase; generating Track A only")
-    out = resolve(settings.results_dir) / "candidates"
-    outcomes = generate_track_a(index, llm, repo, args.n, args.seed)
-    for o in outcomes:
-        if o.candidate is None:
-            print(f"  FAILED  {o.task_id}: {o.error}")
-            continue
-        c = o.candidate
-        d = out / c.task_id
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "prompt.md").write_text(c.prompt_md)
-        (d / "solution.patch").write_text(c.solution_patch)
-        (d / "test_task.py").write_text(c.test_code)
-        print(f"  {c.task_id:<38} {estimate_difficulty(c.solution_patch, c.test_code).value:<7} {', '.join(c.target_files)}")
-    print(f"{sum(1 for o in outcomes if o.candidate)}/{len(outcomes)} candidates written to {out} (not yet validated)")
+    tracks = ["A", "B"] if args.track == "both" else [args.track]
+    print(f"generating {args.n} task(s) per track {tracks} with seed {args.seed} (llm: {llm.name}, sandbox: {box.mode})")
+    records = run_generation(settings, llm, box, resolve(settings.repo), resolve(settings.tasks_dir),
+                             resolve(settings.results_dir), resolve(settings.logs_dir), tracks, args.n, args.seed)
+    counts = funnel(records)
+    print("funnel: " + " -> ".join(f"{name} {counts[name]}" for name in FUNNEL_STAGES))
     return 0
 
 
 def cmd_validate(args, settings: Settings) -> int:
     task_dir = resolve(args.task) if not Path(args.task).exists() else Path(args.task).resolve()
     task = load_task_dir(task_dir)
-    validator = Validator(resolve(settings.repo), make_sandbox(settings))
+    validator = Validator(resolve(settings.repo), make_sandbox(settings), settings.validation)
     result = validator.run_gates(task)
     for gate in result.gates:
         print(f"  {gate.name:<7} {'PASS' if gate.passed else 'FAIL'}  ({gate.duration_sec:.1f}s)  {gate.detail.splitlines()[0]}")
