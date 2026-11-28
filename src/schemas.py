@@ -251,6 +251,17 @@ class BankSettings(BaseModel):
     similarity_threshold: float = 0.8
 
 
+class PackageLayoutSettings(BaseModel):
+    instruction_file: str = "instruction.md"
+    write_prompt_alias: bool = True
+    prompt_alias_file: str = "prompt.md"
+    solution_patch_file: str = "solution.patch"
+    test_file: str = "test_task.py"
+    setup_patch_file: str = "bug.patch"
+    metadata_json_file: str = "metadata.json"
+    metadata_toml_file: str = "task.toml"
+
+
 class Settings(BaseModel):
     repo: str = ""
     tasks_dir: str = "tasks"
@@ -262,6 +273,7 @@ class Settings(BaseModel):
     generation: GenerationSettings = GenerationSettings()
     validation: ValidationSettings = ValidationSettings()
     bank: BankSettings = BankSettings()
+    package_layout: PackageLayoutSettings = PackageLayoutSettings()
 
 
 ROOT = Path(__file__).resolve().parents[1]

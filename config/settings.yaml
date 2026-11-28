@@ -31,3 +31,13 @@ validation:
 
 bank:
   similarity_threshold: 0.8
+
+package_layout:
+  instruction_file: instruction.md
+  write_prompt_alias: true
+  prompt_alias_file: prompt.md
+  solution_patch_file: solution.patch
+  test_file: test_task.py
+  setup_patch_file: bug.patch
+  metadata_json_file: metadata.json
+  metadata_toml_file: task.toml

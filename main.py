@@ -107,7 +107,7 @@ def cmd_run_all(args, settings: Settings) -> int:
 
 def cmd_validate(args, settings: Settings) -> int:
     task_dir = resolve(args.task) if not Path(args.task).exists() else Path(args.task).resolve()
-    task = load_task_dir(task_dir)
+    task = load_task_dir(task_dir, layout=settings.package_layout)
     validator = Validator(resolve(settings.repo), make_sandbox(settings), settings.validation)
     result = validator.run_gates(task)
     if result.passed:
@@ -226,6 +226,22 @@ def cmd_demo(args, settings: Settings) -> int:
     return 0 if ok else 1
 
 
+def cmd_export_tasks(args, settings: Settings) -> int:
+    from src.bank import export_tasks
+
+    out_dir = resolve(args.out) if not Path(args.out).is_absolute() else Path(args.out)
+    out_jsonl = export_tasks(
+        resolve(settings.tasks_dir),
+        resolve(settings.repo),
+        make_sandbox(settings),
+        out_dir,
+        layout=args.layout,
+        package_layout=settings.package_layout,
+    )
+    print(f"exported {out_jsonl}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="main.py", description="Coding task factory")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -256,6 +272,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("demo", help="fast live validation demo on one saved task")
     p.add_argument("--task", default=None, help="task id in tasks/ (default: first saved task)")
     p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
+    p = sub.add_parser("export-tasks", help="export task bank to SWE-bench JSONL + folders")
+    p.add_argument("--layout", choices=["swebench", "default"], default="swebench")
+    p.add_argument("--out", default="exported", help="output directory")
+    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
     return parser
 
 
@@ -266,6 +286,7 @@ COMMANDS = {
     "check-hardcoding": cmd_check_hardcoding,
     "list-models": cmd_list_models,
     "demo": cmd_demo,
+    "export-tasks": cmd_export_tasks,
 }
 
 

@@ -100,7 +100,7 @@ def run_generation(
         outcomes += generate_track_b(index, llm, repo, n, seed, mode=settings.generation.track_b_mode, box=box)
     t_generate = time.monotonic() - t1
     validator = Validator(repo, box, settings.validation)
-    bank = TaskBank(tasks_dir, settings.bank.similarity_threshold)
+    bank = TaskBank(tasks_dir, settings.bank.similarity_threshold, layout=settings.package_layout)
     log_path = logs_dir / "repairs.jsonl"
     records: List[TaskRecord] = []
     t_validate = 0.0

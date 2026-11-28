@@ -20,7 +20,7 @@ from src.analyzer import detect_test_dir
 from src.generator import Candidate
 from src.mutator import ALL_KINDS, apply_mutation, find_mutations, function_ranges
 from src.sandbox import PytestResult, Sandbox, run_pytest
-from src.schemas import ValidationSettings
+from src.schemas import PackageLayoutSettings, ValidationSettings
 
 ASSERTION_PREFIXES = ("assert", "AssertionError", "Failed:")   # plain assert, assert with message, pytest.fail / DID NOT RAISE
 
@@ -54,15 +54,29 @@ def is_assertion_failure(message: str) -> bool:
     return message.strip().startswith(ASSERTION_PREFIXES)
 
 
-def load_task_dir(path: Path, task_id: Optional[str] = None) -> Candidate:
-    """Read prompt.md (or instruction.md) / solution.patch / test_task.py (and bug.patch for Track B) from a task folder."""
+def load_task_dir(
+    path: Path, task_id: Optional[str] = None, layout: Optional[PackageLayoutSettings] = None,
+) -> Candidate:
+    """Read instruction/prompt, solution patch, test file (and bug.patch for Track B) from a task folder."""
     path = Path(path)
-    setup = path / "bug.patch"
-    prompt_path = path / "prompt.md" if (path / "prompt.md").exists() else path / "instruction.md"
+    lay = layout or PackageLayoutSettings()
+
+    def pick(*names: str) -> Optional[Path]:
+        for n in names:
+            if (path / n).exists():
+                return path / n
+        return None
+
+    setup = pick(lay.setup_patch_file, "bug.patch")
+    prompt_path = pick(lay.instruction_file, lay.prompt_alias_file, "prompt.md", "instruction.md")
+    patch_path = pick(lay.solution_patch_file, "solution.patch")
+    test_path = pick(lay.test_file, "test_task.py")
+    if not (prompt_path and patch_path and test_path):
+        raise FileNotFoundError(f"incomplete task folder: {path}")
     return Candidate(
-        task_id=task_id or path.name, track="B" if setup.exists() else "A", category="", slot="", target_files=[],
-        prompt_md=prompt_path.read_text(encoding="utf-8"), solution_patch=(path / "solution.patch").read_text(encoding="utf-8"),
-        test_code=(path / "test_task.py").read_text(encoding="utf-8"), setup_patch=setup.read_text(encoding="utf-8") if setup.exists() else "",
+        task_id=task_id or path.name, track="B" if setup else "A", category="", slot="", target_files=[],
+        prompt_md=prompt_path.read_text(encoding="utf-8"), solution_patch=patch_path.read_text(encoding="utf-8"),
+        test_code=test_path.read_text(encoding="utf-8"), setup_patch=setup.read_text(encoding="utf-8") if setup else "",
     )
 
 
