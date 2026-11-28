@@ -11,7 +11,7 @@ from typing import Dict, List, Optional, Sequence
 from src.llm import LLMClient, LLMError
 from src.mutator import BUG_KINDS, Mutation, apply_mutation, find_mutations
 from src.sandbox import count_changed_lines, make_diff, patch_paths
-from src.schemas import BugReportBundle, Difficulty, LLMOutputError, RepoIndex, TaskBundle, validate_bundle
+from src.schemas import BugReportBundle, Difficulty, LLMOutputError, ModuleInfo, RepoIndex, TaskBundle, validate_bundle
 
 TEST_PRELUDE = '''import pytest
 
@@ -212,19 +212,85 @@ def plan_track_a(index: RepoIndex, llm: LLMClient, n: int, seed: int) -> List[Pl
     return plans[:n]
 
 
-def build_prompt_a(index: RepoIndex, plan: Plan, repo: Path, avoid: List[str]) -> str:
-    source = (repo / plan.module_path).read_text()
-    return (
-        f"Repository overview (signatures):\n{index.summary()}\n\n"
-        f"Target file `{plan.module_path}` (exact current content):\n```python\n{source}```\n\n"
+def resolve_imported_modules(index: RepoIndex, module_path: str) -> List[ModuleInfo]:
+    """Return RepoIndex modules directly imported by `module_path` (excluding itself)."""
+    target = next((m for m in index.modules if m.path == module_path), None)
+    if target is None:
+        return []
+    by_dotted = {m.module: m for m in index.modules}
+    resolved: List[ModuleInfo] = []
+    seen = {module_path}
+    for imp in target.imports:
+        mod = by_dotted.get(imp)
+        if mod is not None and mod.path not in seen:
+            seen.add(mod.path)
+            resolved.append(mod)
+    return resolved
+
+
+def related_test_names(repo: Path, index: RepoIndex, module_path: str, limit: int = 15) -> List[str]:
+    """Return names of existing tests related to `module_path` (names only)."""
+    stem = Path(module_path).stem
+    test_root = repo / index.test_dir if index.test_dir and index.test_dir != "." else repo
+    if not test_root.exists():
+        return []
+    candidates = [
+        p for p in sorted(test_root.rglob("*.py"))
+        if p.stem in (f"test_{stem}", f"{stem}_test")
+    ]
+    names: List[str] = []
+    for path in candidates:
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError):
+            continue
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                names.append(node.name)
+            elif isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test_"):
+                        names.append(f"{node.name}.{item.name}")
+            if len(names) >= limit:
+                return names[:limit]
+    return names[:limit]
+
+
+def build_prompt_a(
+    index: RepoIndex, plan: Plan, repo: Path, avoid: List[str], max_prompt_chars: int = 24000,
+) -> str:
+    source = (repo / plan.module_path).read_text(encoding="utf-8")
+    imported = resolve_imported_modules(index, plan.module_path)
+    test_names = related_test_names(repo, index, plan.module_path)
+
+    target_block = f"Target file `{plan.module_path}` (exact current content):\n```python\n{source}```\n\n"
+    tests_block = f"Related existing tests for `{plan.module_path}` (names only): {', '.join(test_names) or 'none'}\n\n"
+    footer = (
         f"Task category: {plan.category}: {CATEGORIES_A[plan.category]}.\n"
         f"Primary file to change: {plan.module_path}.\n"
         f"Other tasks already planned (do not duplicate them): {', '.join(avoid) or 'none'}.\n"
         "Return the JSON object now."
     )
 
+    overview_block = f"Repository overview (signatures):\n{index.summary()}\n\n"
+    imported_blocks = "".join(
+        f"Directly imported module `{m.path}`:\n```python\n{(repo / m.path).read_text(encoding='utf-8')}```\n\n"
+        for m in imported
+    )
+    extra = overview_block + imported_blocks
+    full = extra + target_block + tests_block + footer
+    if len(full) <= max_prompt_chars:
+        return full
 
-def generate_track_a(index: RepoIndex, llm: LLMClient, repo: Path, n: int, seed: int) -> List[GenerationOutcome]:
+    marker = "\n... [truncated]\n\n"
+    budget = max(0, max_prompt_chars - len(target_block) - len(tests_block) - len(footer) - len(marker))
+    trimmed_extra = (extra[:budget] + marker) if budget > 0 else marker
+    return trimmed_extra + target_block + tests_block + footer
+
+
+def generate_track_a(
+    index: RepoIndex, llm: LLMClient, repo: Path, n: int, seed: int, max_prompt_chars: int = 24000,
+) -> List[GenerationOutcome]:
     repo = Path(repo).resolve()
     plans = plan_track_a(index, llm, n, seed)
     outcomes: List[GenerationOutcome] = []
@@ -232,7 +298,8 @@ def generate_track_a(index: RepoIndex, llm: LLMClient, repo: Path, n: int, seed:
         task_id = make_task_id("A", plan.slot, seed)
         context = {"track": "A", "slot": plan.slot, "repo": str(repo), "seed": seed, "task_id": task_id}
         try:
-            raw = llm.complete_json("generate_a", SYSTEM_A, build_prompt_a(index, plan, repo, [p.slot for p in plans if p is not plan]), context)
+            prompt = build_prompt_a(index, plan, repo, [p.slot for p in plans if p is not plan], max_prompt_chars=max_prompt_chars)
+            raw = llm.complete_json("generate_a", SYSTEM_A, prompt, context)
             bundle: TaskBundle = validate_bundle(raw, TaskBundle)
             solution_patch = resolve_solution_patch(repo, bundle)
         except (LLMOutputError, LLMError) as exc:

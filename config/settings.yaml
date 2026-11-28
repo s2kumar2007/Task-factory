@@ -19,6 +19,7 @@ llm:
 generation:
   n_per_track: 10
   max_repair_attempts: 2
+  max_prompt_chars: 24000
 
 validation:
   flaky_runs: 3

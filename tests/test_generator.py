@@ -3,8 +3,8 @@ from pathlib import Path
 import pytest
 
 from src.analyzer import analyze_repo
-from src.generator import (CATEGORIES_A, TEST_PRELUDE, estimate_difficulty, finalize_test_code, generate_track_a,
-                           make_task_id, plan_track_a)
+from src.generator import (CATEGORIES_A, TEST_PRELUDE, Plan, build_prompt_a, estimate_difficulty, finalize_test_code,
+                           generate_track_a, make_task_id, plan_track_a, resolve_imported_modules)
 from src.llm import LLMClient
 from src.sandbox import Sandbox
 
@@ -136,6 +136,26 @@ def test_solution_files_rejects_outside_repo_and_tests_paths(index, monkeypatch,
     assert outcomes[0].candidate is None and "forbidden path" in outcomes[0].error
 
 
+def test_build_prompt_a_includes_imports_and_related_tests(index):
+    imported = [m.path for m in resolve_imported_modules(index, "shop/cart.py")]
+    assert "shop/models.py" in imported
+    plan = Plan("cart:new-helper", "shop/cart.py", "new-helper")
+    prompt = build_prompt_a(index, plan, REPO, [])
+    assert "Directly imported module `shop/models.py`" in prompt
+    assert "Related existing tests for `shop/cart.py` (names only):" in prompt
+    assert "test_" in prompt
+
+
+def test_build_prompt_a_truncates_extra_context_while_keeping_target(index):
+    plan = Plan("cart:new-helper", "shop/cart.py", "new-helper")
+    target_src = (REPO / "shop" / "cart.py").read_text(encoding="utf-8")
+    cap = len(target_src) + 600
+    prompt = build_prompt_a(index, plan, REPO, [], max_prompt_chars=cap)
+    assert len(prompt) <= cap
+    assert "[truncated]" in prompt
+    assert target_src in prompt
+
+
 def test_solution_patch_rejects_tests_path(index, monkeypatch):
     reply = {
         "prompt_md": "Implement `helper()` in shop/pricing.py with deterministic output.",
@@ -145,3 +165,23 @@ def test_solution_patch_rejects_tests_path(index, monkeypatch):
     monkeypatch.setattr(MOCK.provider, "complete_json", lambda *a, **k: reply)
     outcomes = generate_track_a(index, MOCK, REPO, 1, 42)
     assert outcomes[0].candidate is None and "forbidden path" in outcomes[0].error
+
+
+def test_build_prompt_a_includes_imports_and_related_tests(index):
+    imported = [m.path for m in resolve_imported_modules(index, "shop/cart.py")]
+    assert "shop/models.py" in imported
+    plan = Plan("cart:new-helper", "shop/cart.py", "new-helper")
+    prompt = build_prompt_a(index, plan, REPO, [])
+    assert "Directly imported module `shop/models.py`" in prompt
+    assert "Related existing tests for `shop/cart.py` (names only):" in prompt
+    assert "test_" in prompt
+
+
+def test_build_prompt_a_truncates_extra_context_while_keeping_target(index):
+    plan = Plan("cart:new-helper", "shop/cart.py", "new-helper")
+    target_src = (REPO / "shop" / "cart.py").read_text(encoding="utf-8")
+    cap = len(target_src) + 600
+    prompt = build_prompt_a(index, plan, REPO, [], max_prompt_chars=cap)
+    assert len(prompt) <= cap
+    assert "[truncated]" in prompt
+    assert target_src in prompt

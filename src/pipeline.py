@@ -76,7 +76,7 @@ def run_generation(
     index = analyze_repo(repo, box)
     outcomes: List[GenerationOutcome] = []
     if "A" in tracks:
-        outcomes += generate_track_a(index, llm, repo, n, seed)
+        outcomes += generate_track_a(index, llm, repo, n, seed, max_prompt_chars=settings.generation.max_prompt_chars)
     if "B" in tracks:
         outcomes += generate_track_b(index, llm, repo, n, seed)
     validator = Validator(repo, box, settings.validation)

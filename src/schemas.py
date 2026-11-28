@@ -225,6 +225,7 @@ class LLMSettings(BaseModel):
 class GenerationSettings(BaseModel):
     n_per_track: int = 10
     max_repair_attempts: int = 2
+    max_prompt_chars: int = 24000
 
 
 class ValidationSettings(BaseModel):
