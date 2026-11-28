@@ -72,6 +72,7 @@ class TaskBank:
             f"difficulty = {json.dumps(metadata.difficulty.value)}",
             f"target_files = {json.dumps(metadata.target_files)}",
             f"seed = {int(seed) if seed is not None else 0}",
+            *([f"bug_origin = {json.dumps(metadata.bug_origin)}"] if metadata.bug_origin else []),
             "",
             "[created_with]",
             f"provider = {json.dumps(str(cw.get('provider', 'unknown')))}",

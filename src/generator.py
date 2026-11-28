@@ -10,8 +10,10 @@ from typing import Dict, List, Optional, Sequence
 
 from src.llm import LLMClient, LLMError
 from src.mutator import BUG_KINDS, Mutation, apply_mutation, find_mutations
-from src.sandbox import count_changed_lines, make_diff, patch_paths
-from src.schemas import BugReportBundle, Difficulty, LLMOutputError, ModuleInfo, RepoIndex, TaskBundle, validate_bundle
+from src.sandbox import Sandbox, count_changed_lines, make_diff, patch_paths, run_pytest
+from src.schemas import (
+    BugInjectionBundle, BugReportBundle, Difficulty, LLMOutputError, ModuleInfo, RepoIndex, TaskBundle, validate_bundle,
+)
 
 TEST_PRELUDE = '''import pytest
 
@@ -78,6 +80,7 @@ class Candidate:
     solution_patch: str
     test_code: str                   # final test_task.py content (prelude included)
     setup_patch: str = ""            # Track B: injects the bug into the base repo
+    bug_origin: Optional[str] = None # Track B: "ast" | "llm"
     context: Dict[str, object] = field(default_factory=dict)
 
 
@@ -352,36 +355,168 @@ def plan_track_b(index: RepoIndex, llm: LLMClient, repo: Path, n: int, seed: int
     return plans
 
 
-def build_prompt_b(plan: BPlan, original: str, buggy_diff: str) -> str:
+SYSTEM_BUG_INJECT = """You inject ONE realistic logic bug into a single Python function for a bug-fixing benchmark.
+Reply with ONE JSON object and nothing else, with exactly these two string keys:
+  "buggy_source":    the COMPLETE new content of the Python file with ONE subtle logic bug in the target function
+                     (wrong condition, missing edge case, wrong ordering, wrong default, off-by-one in slicing, or wrong exception type).
+  "bug_description": a short internal note describing what was changed (for logging only).
+Rules:
+- Modify ONLY the named target function; leave every other function, class, and top-level statement unchanged.
+- The file must remain syntactically valid and importable.
+"""
+
+
+def _extract_func_asts(source: str) -> "tuple[Dict[str, str], List[str]]":
+    tree = ast.parse(source)
+    funcs: Dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            funcs[node.name] = ast.dump(node)
+        elif isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    funcs[f"{node.name}.{item.name}"] = ast.dump(item)
+    non_func = [
+        ast.dump(n) for n in tree.body
+        if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    ]
+    return funcs, non_func
+
+
+def validate_llm_bug_injection(
+    original: str,
+    buggy_source: str,
+    target_function: str,
+    module_dotted: str,
+    repo: Path,
+    setup_patch: str,
+    box: Optional[Sandbox] = None,
+) -> None:
+    """Reject LLM bug injection unless it parses, changes only one function, and imports cleanly."""
+    try:
+        orig_funcs, orig_other = _extract_func_asts(original)
+        new_funcs, new_other = _extract_func_asts(buggy_source)
+    except SyntaxError as exc:
+        raise LLMOutputError(f"buggy_source has syntax error: {exc}") from exc
+    if orig_other != new_other or set(orig_funcs) != set(new_funcs):
+        raise LLMOutputError("buggy_source must not add, remove, or alter module-level statements or signatures outside the target function")
+    changed = [name for name in orig_funcs if orig_funcs[name] != new_funcs[name]]
+    if len(changed) != 1 or changed[0] != target_function:
+        raise LLMOutputError(f"buggy_source must modify exactly '{target_function}'; changed={changed}")
+    if box is not None and setup_patch.strip():
+        with box.workspace(repo, setup_patch) as work:
+            res = box.run_in_container(work, ["python", "-c", f"import {module_dotted}"])
+            if not res.ok:
+                raise LLMOutputError(f"buggy_source failed import check: {res.stderr.strip()}")
+
+
+def _plan_track_b_llm(index: RepoIndex, repo: Path, n: int, seed: int) -> List[tuple]:
+    candidates = []
+    for mod in index.usable_modules():
+        if Path(mod.path).stem == "__init__":
+            continue
+        for fn in mod.functions:
+            candidates.append((mod, fn.qualname, fn.lineno, fn.end_lineno))
+        for cls in mod.classes:
+            for m in cls.methods:
+                candidates.append((mod, m.qualname, m.lineno, m.end_lineno))
+    candidates.sort(key=lambda item: (item[0].path, item[1]))
+    random.Random(f"B-llm-{seed}").shuffle(candidates)
+    return candidates[:n]
+
+
+def build_prompt_b_diff(path: str, kind: str, original: str, buggy_diff: str) -> str:
     return (
-        f"File `{plan.mutation.path}` (original, correct content):\n```python\n{original}```\n\n"
-        f"The injected bug ({plan.mutation.kind}) as a diff:\n```diff\n{buggy_diff}```\n"
+        f"File `{path}` (original, correct content):\n```python\n{original}```\n\n"
+        f"The injected bug ({kind}) as a diff:\n```diff\n{buggy_diff}```\n"
         "Write the bug report and the test now."
     )
 
 
-def generate_track_b(index: RepoIndex, llm: LLMClient, repo: Path, n: int, seed: int) -> List[GenerationOutcome]:
+def build_prompt_b(plan: BPlan, original: str, buggy_diff: str) -> str:
+    return build_prompt_b_diff(plan.mutation.path, plan.mutation.kind, original, buggy_diff)
+
+
+def generate_track_b(
+    index: RepoIndex,
+    llm: LLMClient,
+    repo: Path,
+    n: int,
+    seed: int,
+    mode: str = "mixed",
+    box: Optional[Sandbox] = None,
+) -> List[GenerationOutcome]:
     repo = Path(repo).resolve()
+    effective_mode = mode
+    if llm.provider.name == "mock" and mode != "ast":
+        if mode == "llm":
+            print("[track-b] mock provider only supports AST bug injection; falling back to ast mode")
+        effective_mode = "ast"
+
+    n_ast = n if effective_mode == "ast" else (0 if effective_mode == "llm" else (n + 1) // 2)
+    n_llm = n - n_ast
     outcomes: List[GenerationOutcome] = []
-    for plan in plan_track_b(index, llm, repo, n, seed):
-        m = plan.mutation
-        task_id = make_task_id("B", plan.slot.replace(":", "-").replace(".", "-").lower(), seed)
-        original = (repo / m.path).read_text()
-        buggy = apply_mutation(original, m)
-        setup_patch, solution_patch = make_diff(m.path, original, buggy), make_diff(m.path, buggy, original)
-        context = {"track": "B", "slot": plan.slot, "function_key": f"{Path(m.path).stem}:{m.function}", "repo": str(repo),
-                   "seed": seed, "task_id": task_id,
-                   "mutation": {"kind": m.kind, "path": m.path, "function": m.function, "original": m.original, "replacement": m.replacement}}
-        try:
-            raw = llm.complete_json("generate_b", SYSTEM_B, build_prompt_b(plan, original, setup_patch), context)
-            bundle = validate_bundle(raw, BugReportBundle)
-        except (LLMOutputError, LLMError) as exc:
-            outcomes.append(GenerationOutcome(task_id, "B", f"bugfix:{m.kind}", plan.slot, None, str(exc)))
-            continue
-        candidate = Candidate(
-            task_id=task_id, track="B", category=f"bugfix:{m.kind}", slot=plan.slot, target_files=[m.path],
-            prompt_md=bundle.prompt_md, solution_patch=solution_patch, test_code=finalize_test_code(bundle.test_code),
-            setup_patch=setup_patch, context=context,
-        )
-        outcomes.append(GenerationOutcome(task_id, "B", candidate.category, plan.slot, candidate))
+
+    if n_ast > 0:
+        for plan in plan_track_b(index, llm, repo, n_ast, seed):
+            m = plan.mutation
+            task_id = make_task_id("B", plan.slot.replace(":", "-").replace(".", "-").lower(), seed)
+            original = (repo / m.path).read_text(encoding="utf-8")
+            buggy = apply_mutation(original, m)
+            setup_patch, solution_patch = make_diff(m.path, original, buggy), make_diff(m.path, buggy, original)
+            context = {
+                "track": "B", "slot": plan.slot, "function_key": f"{Path(m.path).stem}:{m.function}", "repo": str(repo),
+                "seed": seed, "task_id": task_id, "bug_origin": "ast",
+                "mutation": {"kind": m.kind, "path": m.path, "function": m.function, "original": m.original, "replacement": m.replacement},
+            }
+            try:
+                raw = llm.complete_json("generate_b", SYSTEM_B, build_prompt_b(plan, original, setup_patch), context)
+                bundle = validate_bundle(raw, BugReportBundle)
+            except (LLMOutputError, LLMError) as exc:
+                outcomes.append(GenerationOutcome(task_id, "B", f"bugfix:{m.kind}", plan.slot, None, str(exc)))
+                continue
+            candidate = Candidate(
+                task_id=task_id, track="B", category=f"bugfix:{m.kind}", slot=plan.slot, target_files=[m.path],
+                prompt_md=bundle.prompt_md, solution_patch=solution_patch, test_code=finalize_test_code(bundle.test_code),
+                setup_patch=setup_patch, bug_origin="ast", context=context,
+            )
+            outcomes.append(GenerationOutcome(task_id, "B", candidate.category, plan.slot, candidate))
+
+    if n_llm > 0:
+        for mod, qualname, lineno, end_lineno in _plan_track_b_llm(index, repo, n_llm, seed):
+            slot = f"{Path(mod.path).stem}:{qualname}:llm"
+            task_id = make_task_id("B", slot.replace(":", "-").replace(".", "-").lower(), seed)
+            original = (repo / mod.path).read_text(encoding="utf-8")
+            lines = original.splitlines()
+            fn_snippet = "\n".join(lines[max(0, lineno - 1):end_lineno])
+            inject_prompt = (
+                f"Module `{mod.path}` signatures:\n{index.summary()}\n\n"
+                f"Target function `{qualname}`:\n```python\n{fn_snippet}\n```\n\n"
+                f"Full file `{mod.path}`:\n```python\n{original}```\n\n"
+                "Inject ONE subtle logic bug into the target function."
+            )
+            context = {
+                "track": "B", "slot": slot, "function_key": f"{Path(mod.path).stem}:{qualname}",
+                "repo": str(repo), "seed": seed, "task_id": task_id, "bug_origin": "llm",
+            }
+            try:
+                raw_inj = llm.complete_json("inject_bug", SYSTEM_BUG_INJECT, inject_prompt, context)
+                inj = validate_bundle(raw_inj, BugInjectionBundle)
+                setup_patch = make_diff(mod.path, original, inj.buggy_source)
+                if not setup_patch.strip():
+                    raise LLMOutputError("buggy_source made no changes")
+                validate_llm_bug_injection(original, inj.buggy_source, qualname, mod.module, repo, setup_patch, box=box)
+                solution_patch = make_diff(mod.path, inj.buggy_source, original)
+                raw = llm.complete_json("generate_b", SYSTEM_B, build_prompt_b_diff(mod.path, "logic-bug", original, setup_patch), context)
+                bundle = validate_bundle(raw, BugReportBundle)
+            except (LLMOutputError, LLMError) as exc:
+                outcomes.append(GenerationOutcome(task_id, "B", "bugfix:llm", slot, None, str(exc)))
+                continue
+            candidate = Candidate(
+                task_id=task_id, track="B", category="bugfix:llm", slot=slot, target_files=[mod.path],
+                prompt_md=bundle.prompt_md, solution_patch=solution_patch, test_code=finalize_test_code(bundle.test_code),
+                setup_patch=setup_patch, bug_origin="llm", context=context,
+            )
+            outcomes.append(GenerationOutcome(task_id, "B", candidate.category, slot, candidate))
+
     return outcomes

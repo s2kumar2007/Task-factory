@@ -4,7 +4,7 @@ import pytest
 
 from src.analyzer import analyze_repo
 from src.generator import (CATEGORIES_A, TEST_PRELUDE, Plan, build_prompt_a, estimate_difficulty, finalize_test_code,
-                           generate_track_a, make_task_id, plan_track_a, resolve_imported_modules)
+                           generate_track_a, generate_track_b, make_task_id, plan_track_a, resolve_imported_modules)
 from src.llm import LLMClient
 from src.sandbox import Sandbox
 
@@ -156,6 +156,78 @@ def test_build_prompt_a_truncates_extra_context_while_keeping_target(index):
     assert target_src in prompt
 
 
+def test_track_b_llm_bug_injector_valid_and_invalid(index, monkeypatch):
+    from src import llm as llm_mod
+
+    monkeypatch.setenv("GROQ_API_KEY", "k")
+    monkeypatch.setattr(llm_mod, "_post_json", lambda *a, **k: {})
+    client = LLMClient("groq", cache=False)
+
+    # 1. Valid single-function injection
+    def fake_valid(kind, system, user, context=None):
+        if kind == "inject_bug":
+            path = user.split("Full file `")[1].split("`")[0]
+            orig = (REPO / path).read_text(encoding="utf-8")
+            # Pick the target function name from user prompt and modify its body
+            fn_name = user.split("Target function `")[1].split("`")[0]
+            short_name = fn_name.split(".")[-1]
+            lines = orig.splitlines()
+            in_fn = False
+            for i, line in enumerate(lines):
+                if f"def {short_name}(" in line:
+                    in_fn = True
+                elif in_fn and line.lstrip().startswith("return "):
+                    indent = line[: len(line) - len(line.lstrip())]
+                    lines[i] = f"{indent}return None"
+                    break
+            return {"buggy_source": "\n".join(lines) + "\n", "bug_description": f"INTERNAL_SECRET_DESC in {fn_name}"}
+        return {
+            "prompt_md": "Users report incorrect return value from the helper when called with standard inputs.",
+            "test_code": "def test_regression():\n    assert 1 == 2\n",
+        }
+
+    monkeypatch.setattr(client, "complete_json", fake_valid)
+    outcomes = generate_track_b(index, client, REPO, 1, 42, mode="llm", box=BOX)
+    assert len(outcomes) == 1 and outcomes[0].candidate is not None
+    cand = outcomes[0].candidate
+    assert cand.bug_origin == "llm"
+    assert "INTERNAL_SECRET_DESC" not in cand.prompt_md
+    assert cand.setup_patch and cand.solution_patch
+
+    # 2. Injection touching two functions is rejected
+    def fake_two_funcs(kind, system, user, context=None):
+        if kind == "inject_bug":
+            path = user.split("Full file `")[1].split("`")[0]
+            orig = (REPO / path).read_text(encoding="utf-8")
+            lines = orig.splitlines()
+            changed_lines = 0
+            for i, line in enumerate(lines):
+                if line.lstrip().startswith("return ") and changed_lines < 2:
+                    indent = line[: len(line) - len(line.lstrip())]
+                    lines[i] = f"{indent}return None"
+                    changed_lines += 1
+            return {"buggy_source": "\n".join(lines) + "\n", "bug_description": "changed two functions"}
+        return {"prompt_md": "x" * 70, "test_code": "def test_x():\n    assert False\n"}
+
+    monkeypatch.setattr(client, "complete_json", fake_two_funcs)
+    out_two = generate_track_b(index, client, REPO, 1, 42, mode="llm")
+    assert out_two[0].candidate is None and "modify exactly" in out_two[0].error
+
+    # 3. Syntactically invalid injection is rejected
+    def fake_syntax(kind, system, user, context=None):
+        if kind == "inject_bug":
+            return {"buggy_source": "def broken(:\n    pass\n", "bug_description": "syntax error"}
+        return {"prompt_md": "x" * 70, "test_code": "def test_x():\n    assert False\n"}
+
+    monkeypatch.setattr(client, "complete_json", fake_syntax)
+    out_syn = generate_track_b(index, client, REPO, 1, 42, mode="llm")
+    assert out_syn[0].candidate is None and "syntax error" in out_syn[0].error
+
+    # 4. Mock provider with mode='llm' falls back to ast with clear log line
+    mock_out = generate_track_b(index, MOCK, REPO, 1, 42, mode="llm")
+    assert len(mock_out) == 1 and mock_out[0].candidate is not None and mock_out[0].candidate.bug_origin == "ast"
+
+
 def test_solution_patch_rejects_tests_path(index, monkeypatch):
     reply = {
         "prompt_md": "Implement `helper()` in shop/pricing.py with deterministic output.",
@@ -185,3 +257,75 @@ def test_build_prompt_a_truncates_extra_context_while_keeping_target(index):
     assert len(prompt) <= cap
     assert "[truncated]" in prompt
     assert target_src in prompt
+
+
+def test_track_b_llm_bug_injector_valid_and_invalid(index, monkeypatch):
+    from src import llm as llm_mod
+
+    monkeypatch.setenv("GROQ_API_KEY", "k")
+    monkeypatch.setattr(llm_mod, "_post_json", lambda *a, **k: {})
+    client = LLMClient("groq", cache=False)
+
+    # 1. Valid single-function injection
+    def fake_valid(kind, system, user, context=None):
+        if kind == "inject_bug":
+            path = user.split("Full file `")[1].split("`")[0]
+            orig = (REPO / path).read_text(encoding="utf-8")
+            # Pick the target function name from user prompt and modify its body
+            fn_name = user.split("Target function `")[1].split("`")[0]
+            short_name = fn_name.split(".")[-1]
+            lines = orig.splitlines()
+            in_fn = False
+            for i, line in enumerate(lines):
+                if f"def {short_name}(" in line:
+                    in_fn = True
+                elif in_fn and line.lstrip().startswith("return "):
+                    indent = line[: len(line) - len(line.lstrip())]
+                    lines[i] = f"{indent}return None"
+                    break
+            return {"buggy_source": "\n".join(lines) + "\n", "bug_description": f"INTERNAL_SECRET_DESC in {fn_name}"}
+        return {
+            "prompt_md": "Users report incorrect return value from the helper when called with standard inputs.",
+            "test_code": "def test_regression():\n    assert 1 == 2\n",
+        }
+
+    monkeypatch.setattr(client, "complete_json", fake_valid)
+    outcomes = generate_track_b(index, client, REPO, 1, 42, mode="llm", box=BOX)
+    assert len(outcomes) == 1 and outcomes[0].candidate is not None
+    cand = outcomes[0].candidate
+    assert cand.bug_origin == "llm"
+    assert "INTERNAL_SECRET_DESC" not in cand.prompt_md
+    assert cand.setup_patch and cand.solution_patch
+
+    # 2. Injection touching two functions is rejected
+    def fake_two_funcs(kind, system, user, context=None):
+        if kind == "inject_bug":
+            path = user.split("Full file `")[1].split("`")[0]
+            orig = (REPO / path).read_text(encoding="utf-8")
+            lines = orig.splitlines()
+            changed_lines = 0
+            for i, line in enumerate(lines):
+                if line.lstrip().startswith("return ") and changed_lines < 2:
+                    indent = line[: len(line) - len(line.lstrip())]
+                    lines[i] = f"{indent}return None"
+                    changed_lines += 1
+            return {"buggy_source": "\n".join(lines) + "\n", "bug_description": "changed two functions"}
+        return {"prompt_md": "x" * 70, "test_code": "def test_x():\n    assert False\n"}
+
+    monkeypatch.setattr(client, "complete_json", fake_two_funcs)
+    out_two = generate_track_b(index, client, REPO, 1, 42, mode="llm")
+    assert out_two[0].candidate is None and "modify exactly" in out_two[0].error
+
+    # 3. Syntactically invalid injection is rejected
+    def fake_syntax(kind, system, user, context=None):
+        if kind == "inject_bug":
+            return {"buggy_source": "def broken(:\n    pass\n", "bug_description": "syntax error"}
+        return {"prompt_md": "x" * 70, "test_code": "def test_x():\n    assert False\n"}
+
+    monkeypatch.setattr(client, "complete_json", fake_syntax)
+    out_syn = generate_track_b(index, client, REPO, 1, 42, mode="llm")
+    assert out_syn[0].candidate is None and "syntax error" in out_syn[0].error
+
+    # 4. Mock provider with mode='llm' falls back to ast with clear log line
+    mock_out = generate_track_b(index, MOCK, REPO, 1, 42, mode="llm")
+    assert len(mock_out) == 1 and mock_out[0].candidate is not None and mock_out[0].candidate.bug_origin == "ast"

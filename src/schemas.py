@@ -85,6 +85,13 @@ class BugReportBundle(Strict):
         return value
 
 
+class BugInjectionBundle(Strict):
+    """Track B (LLM bug injector): the LLM returns the buggy file content and an internal description."""
+
+    buggy_source: str = Field(min_length=10)
+    bug_description: str = Field(min_length=10)
+
+
 class LLMOutputError(ValueError):
     """The model's reply was not valid JSON or did not match the schema."""
 
@@ -198,6 +205,7 @@ class TaskMetadata(BaseModel):
     target_files: List[str]
     provider: str = "unknown"
     model: str = "unknown"
+    bug_origin: Optional[str] = None
     validation: ValidationInfo
 
 
@@ -229,6 +237,7 @@ class GenerationSettings(BaseModel):
     n_per_track: int = 10
     max_repair_attempts: int = 2
     max_prompt_chars: int = 24000
+    track_b_mode: str = "mixed"
 
 
 class ValidationSettings(BaseModel):

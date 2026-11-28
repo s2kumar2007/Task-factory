@@ -249,7 +249,13 @@ def build_report(results_dir: Path, tasks_dir: Path, logs_dir: Optional[Path] = 
     parts.append(_table(["Task type", *DIFFICULTIES, "total"], rows))
     for track, label in (("A", "Track A (feature / edge case)"), ("B", "Track B (bug injection)")):
         sub = [t for t in tasks if t["track"] == track]
-        parts.append(f"<p>{label}: {len(sub)} tasks over {len({f for t in sub for f in t['target_files']})} distinct target files and {len({t['category'] for t in sub})} task types.</p>")
+        extra = ""
+        if track == "B" and sub:
+            origins = defaultdict(int)
+            for t in sub:
+                origins[t.get("bug_origin") or "ast"] += 1
+            extra = " (bug origins: " + ", ".join(f"{k}={v}" for k, v in sorted(origins.items())) + ")"
+        parts.append(f"<p>{label}: {len(sub)} tasks over {len({f for t in sub for f in t['target_files']})} distinct target files and {len({t['category'] for t in sub})} task types.{html.escape(extra)}</p>")
 
     parts.append("<h2>3. Benchmark: Pass@1</h2>")
     if evaluation:

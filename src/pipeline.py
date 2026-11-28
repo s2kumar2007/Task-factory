@@ -65,6 +65,7 @@ def build_metadata(
         target_files=cand.target_files,
         provider=provider or settings.llm.provider,
         model=model or settings.llm.model or settings.llm.provider,
+        bug_origin=cand.bug_origin,
         validation=ValidationInfo(
             gate_1_base_fail=passed("gate1"), gate_2_patch_pass=passed("gate2"), gate_3_regression_pass=passed("gate3"),
             repair_attempts_used=attempts, execution_time_sec=round(seconds, 2),
@@ -93,7 +94,7 @@ def run_generation(
     if "A" in tracks:
         outcomes += generate_track_a(index, llm, repo, n, seed, max_prompt_chars=settings.generation.max_prompt_chars)
     if "B" in tracks:
-        outcomes += generate_track_b(index, llm, repo, n, seed)
+        outcomes += generate_track_b(index, llm, repo, n, seed, mode=settings.generation.track_b_mode, box=box)
     validator = Validator(repo, box, settings.validation)
     bank = TaskBank(tasks_dir, settings.bank.similarity_threshold)
     log_path = logs_dir / "repairs.jsonl"
