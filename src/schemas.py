@@ -220,6 +220,7 @@ class SandboxSettings(BaseModel):
 class LLMSettings(BaseModel):
     provider: str = "mock"
     model: Optional[str] = None
+    cache: bool = True
 
 
 class GenerationSettings(BaseModel):
@@ -263,4 +264,6 @@ def load_settings(path: Optional[Path] = None) -> Settings:
         settings.llm.provider = os.environ["LLM_PROVIDER"].lower()
     if os.environ.get("LLM_MODEL"):
         settings.llm.model = os.environ["LLM_MODEL"]
+    if os.environ.get("LLM_CACHE", "").strip().lower() in ("0", "false", "no"):
+        settings.llm.cache = False
     return settings

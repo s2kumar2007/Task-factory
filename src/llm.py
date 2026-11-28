@@ -6,14 +6,18 @@ API keys come only from the environment: GEMINI_API_KEY, GROQ_API_KEY, DEEPSEEK_
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from src.schemas import LLMOutputError, parse_llm_json
+from src.schemas import ROOT, LLMOutputError, parse_llm_json
+
+DEFAULT_CACHE_DIR = ROOT / ".cache" / "llm"
 
 DEFAULT_MODELS = {"gemini": "gemini-2.0-flash", "groq": "llama-3.3-70b-versatile", "deepseek": "deepseek-chat"}
 OPENAI_STYLE_URLS = {
@@ -69,11 +73,18 @@ class MockProvider:
 class HTTPProvider:
     """Gemini, Groq or DeepSeek through their REST APIs."""
 
-    def __init__(self, name: str, model: Optional[str] = None) -> None:
+    def __init__(
+        self, name: str, model: Optional[str] = None, cache: bool = True, cache_dir: Optional[Path] = None,
+    ) -> None:
         if name not in DEFAULT_MODELS:
             raise LLMError(f"unknown provider '{name}' (use mock, gemini, groq or deepseek)")
         self.name = name
         self.model = model or DEFAULT_MODELS[name]
+        self.cache = cache and os.environ.get("LLM_CACHE", "").strip().lower() not in ("0", "false", "no")
+        self.cache_dir = Path(cache_dir) if cache_dir is not None else DEFAULT_CACHE_DIR
+        self.cache_hits = 0
+        self.cache_misses = 0
+        self.calls = 0
 
     def _api_key(self) -> str:
         env_name = f"{self.name.upper()}_API_KEY"
@@ -82,7 +93,25 @@ class HTTPProvider:
             raise LLMError(f"missing API key: set the {env_name} environment variable")
         return key
 
+    def _cache_path(self, system: str, user: str, temperature: float = 0.0) -> Path:
+        key_data = json.dumps(
+            {"provider": self.name, "model": self.model, "system": system, "user": user, "temperature": temperature},
+            sort_keys=True,
+        ).encode("utf-8")
+        digest = hashlib.sha256(key_data).hexdigest()
+        return self.cache_dir / f"{digest}.json"
+
     def complete_json(self, kind: str, system: str, user: str, context: Dict[str, Any]) -> Dict[str, Any]:
+        self.calls += 1
+        temperature = 0.0
+        cache_enabled = self.cache and os.environ.get("LLM_CACHE", "").strip().lower() not in ("0", "false", "no")
+        cache_file = self._cache_path(system, user, temperature) if cache_enabled else None
+        if cache_file is not None and cache_file.exists():
+            self.cache_hits += 1
+            stored = json.loads(cache_file.read_text(encoding="utf-8"))
+            return stored["reply"]
+
+        self.cache_misses += 1
         key = self._api_key()
         if self.name == "gemini":
             payload = {
@@ -107,7 +136,14 @@ class HTTPProvider:
                 text = reply["choices"][0]["message"]["content"]
             except (KeyError, IndexError, TypeError) as exc:
                 raise LLMOutputError(f"unexpected {self.name} reply shape") from exc
-        return parse_llm_json(text)
+        parsed = parse_llm_json(text)
+        if cache_file is not None:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(
+                json.dumps({"provider": self.name, "model": self.model, "reply": parsed}, sort_keys=True),
+                encoding="utf-8",
+            )
+        return parsed
 
     def supported_slots(self, track: str) -> Optional[List[str]]:
         return None   # a real model can attempt any slot
@@ -116,20 +152,39 @@ class HTTPProvider:
 class LLMClient:
     """What the rest of the code uses: `client.complete_json(kind, system, user, context)`."""
 
-    def __init__(self, provider: str = "mock", model: Optional[str] = None) -> None:
+    def __init__(
+        self, provider: str = "mock", model: Optional[str] = None, cache: bool = True, cache_dir: Optional[Path] = None,
+    ) -> None:
         provider = provider.lower()
-        self.provider = MockProvider(model or "mock") if provider.startswith("mock") else HTTPProvider(provider, model)
+        self.provider = (
+            MockProvider(model or "mock")
+            if provider.startswith("mock")
+            else HTTPProvider(provider, model, cache=cache, cache_dir=cache_dir)
+        )
         self.name = self.provider.name if self.provider.name != "mock" else (model or "mock")
+        self._mock_calls = 0
+
+    @property
+    def stats(self) -> Dict[str, int]:
+        if isinstance(self.provider, HTTPProvider):
+            return {
+                "calls": self.provider.calls,
+                "cache_hits": self.provider.cache_hits,
+                "cache_misses": self.provider.cache_misses,
+            }
+        return {"calls": self._mock_calls, "cache_hits": 0, "cache_misses": 0}
 
     @classmethod
-    def from_spec(cls, spec: str, default_provider: str = "mock") -> "LLMClient":
+    def from_spec(cls, spec: str, default_provider: str = "mock", cache: bool = True) -> "LLMClient":
         """'mock-strong' | 'groq' | 'groq:llama-3.3-70b-versatile' | 'gemini:gemini-2.0-flash'."""
         if spec.startswith("mock"):
-            return cls("mock", spec)
+            return cls("mock", spec, cache=cache)
         provider, _, model = spec.partition(":")
-        return cls(provider or default_provider, model or None)
+        return cls(provider or default_provider, model or None, cache=cache)
 
     def complete_json(self, kind: str, system: str, user: str, context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if not isinstance(self.provider, HTTPProvider):
+            self._mock_calls += 1
         return self.provider.complete_json(kind, system, user, context or {})
 
     def supported_slots(self, track: str) -> Optional[List[str]]:

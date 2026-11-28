@@ -2,5 +2,6 @@ __pycache__/
 *.pyc
 .env
 .pytest_cache/
+.cache/
 results/
 logs/

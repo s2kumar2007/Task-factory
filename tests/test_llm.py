@@ -7,6 +7,11 @@ from src.llm import HTTPProvider, LLMClient, LLMError
 from src.schemas import LLMOutputError
 
 
+@pytest.fixture(autouse=True)
+def isolated_cache(monkeypatch, tmp_path):
+    monkeypatch.setattr(llm, "DEFAULT_CACHE_DIR", tmp_path / "llm_cache")
+
+
 def test_from_spec_variants():
     assert LLMClient.from_spec("mock-strong").name == "mock-strong"
     assert LLMClient.from_spec("groq:some-model").provider.model == "some-model"
@@ -58,3 +63,49 @@ def test_no_keys_in_source():
     import pathlib
     text = pathlib.Path(llm.__file__).read_text()
     assert "sk-" not in text and "AIza" not in text
+
+
+def test_cache_hit_miss_and_no_secrets(monkeypatch, tmp_path):
+    monkeypatch.setenv("GROQ_API_KEY", "super-secret-key")
+    monkeypatch.delenv("LLM_CACHE", raising=False)
+    net_calls = 0
+
+    def fake_post(url, headers, payload, timeout=90):
+        nonlocal net_calls
+        net_calls += 1
+        return {"choices": [{"message": {"content": json.dumps({"n": net_calls})}}]}
+
+    monkeypatch.setattr(llm, "_post_json", fake_post)
+    client = LLMClient("groq", cache=True, cache_dir=tmp_path / "c")
+    assert client.complete_json("generate_a", "sys", "prompt-1") == {"n": 1}
+    assert client.complete_json("generate_a", "sys", "prompt-1") == {"n": 1}
+    assert net_calls == 1
+    assert client.stats == {"calls": 2, "cache_hits": 1, "cache_misses": 1}
+
+    assert client.complete_json("generate_a", "sys", "prompt-2") == {"n": 2}
+    assert net_calls == 2
+    assert client.stats == {"calls": 3, "cache_hits": 1, "cache_misses": 2}
+
+    cached_files = list((tmp_path / "c").glob("*.json"))
+    assert len(cached_files) == 2
+    for f in cached_files:
+        text = f.read_text(encoding="utf-8")
+        assert "super-secret-key" not in text and "Authorization" not in text
+
+
+def test_llm_cache_env_disabled(monkeypatch, tmp_path):
+    monkeypatch.setenv("GROQ_API_KEY", "k")
+    monkeypatch.setenv("LLM_CACHE", "0")
+    net_calls = 0
+
+    def fake_post(url, headers, payload, timeout=90):
+        nonlocal net_calls
+        net_calls += 1
+        return {"choices": [{"message": {"content": json.dumps({"n": net_calls})}}]}
+
+    monkeypatch.setattr(llm, "_post_json", fake_post)
+    client = LLMClient("groq", cache=True, cache_dir=tmp_path / "c")
+    assert client.complete_json("generate_a", "sys", "same") == {"n": 1}
+    assert client.complete_json("generate_a", "sys", "same") == {"n": 2}
+    assert net_calls == 2
+    assert client.stats["cache_hits"] == 0

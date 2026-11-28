@@ -17,7 +17,7 @@ def make_sandbox(settings: Settings) -> Sandbox:
 
 
 def make_llm(settings: Settings) -> LLMClient:
-    return LLMClient(settings.llm.provider, settings.llm.model)
+    return LLMClient(settings.llm.provider, settings.llm.model, cache=settings.llm.cache)
 
 
 def resolve(path: str) -> Path:
@@ -51,6 +51,8 @@ def cmd_generate(args, settings: Settings) -> int:
                              resolve(settings.results_dir), resolve(settings.logs_dir), tracks, args.n, args.seed)
     counts = funnel(records)
     print("funnel: " + " -> ".join(f"{name} {counts[name]}" for name in FUNNEL_STAGES))
+    s = llm.stats
+    print(f"llm stats: calls={s['calls']} cache_hits={s['cache_hits']} cache_misses={s['cache_misses']}")
     return 0
 
 
@@ -122,17 +124,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--track", choices=["A", "B", "both"], default="both")
     p.add_argument("--n", type=int, default=10)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--no-cache", action="store_true", help="disable the LLM disk cache")
     p = sub.add_parser("validate", help="validate one saved task")
     p.add_argument("--task", required=True)
     p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
     p = sub.add_parser("eval", help="benchmark models on the saved tasks")
     p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
     p.add_argument("--models", default="mock-weak,mock-strong")
+    p.add_argument("--no-cache", action="store_true", help="disable the LLM disk cache")
     sub.add_parser("report", help="build charts and results/report.html")
     p = sub.add_parser("run-all", help="generate -> validate -> eval -> report")
     p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--n", type=int, default=0, help="tasks per track (default: generation.n_per_track in settings)")
+    p.add_argument("--no-cache", action="store_true", help="disable the LLM disk cache")
     return parser
 
 
@@ -148,6 +153,8 @@ def main(argv=None) -> int:
     settings = load_settings()
     if getattr(args, "repo", None):
         settings.repo = args.repo
+    if getattr(args, "no_cache", False):
+        settings.llm.cache = False
     if args.command != "report" and not settings.repo:
         print("error: no --repo specified and settings.yaml has no repo", file=sys.stderr)
         return 2

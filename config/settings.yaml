@@ -15,6 +15,7 @@ sandbox:
 llm:
   provider: mock
   model: null
+  cache: true
 
 generation:
   n_per_track: 10
