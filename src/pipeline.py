@@ -89,16 +89,21 @@ def run_generation(
     settings: Settings, llm: LLMClient, box: Sandbox, repo: Path, tasks_dir: Path, results_dir: Path, logs_dir: Path,
     tracks: List[str], n: int, seed: int, echo: Callable[[str], None] = print,
 ) -> List[TaskRecord]:
+    t0 = time.monotonic()
     index = analyze_repo(repo, box)
+    t_analyze = time.monotonic() - t0
+    t1 = time.monotonic()
     outcomes: List[GenerationOutcome] = []
     if "A" in tracks:
         outcomes += generate_track_a(index, llm, repo, n, seed, max_prompt_chars=settings.generation.max_prompt_chars)
     if "B" in tracks:
         outcomes += generate_track_b(index, llm, repo, n, seed, mode=settings.generation.track_b_mode, box=box)
+    t_generate = time.monotonic() - t1
     validator = Validator(repo, box, settings.validation)
     bank = TaskBank(tasks_dir, settings.bank.similarity_threshold)
     log_path = logs_dir / "repairs.jsonl"
     records: List[TaskRecord] = []
+    t_validate = 0.0
     for outcome in outcomes:
         if outcome.candidate is None:
             records.append(TaskRecord(outcome.task_id, outcome.track, outcome.category, 0, "generation_error", "generation", 0, (outcome.error or "")[:200]))
@@ -106,6 +111,7 @@ def run_generation(
             continue
         start = time.monotonic()
         repaired = validate_with_repair(outcome.candidate, validator, llm, settings.generation.max_repair_attempts, log_path)
+        t_validate += time.monotonic() - start
         cand, result, attempts = repaired.candidate, repaired.result, repaired.attempts_used
         stage = stage_of(result)
         if not result.passed:
@@ -133,6 +139,14 @@ def run_generation(
         records.append(TaskRecord(cand.task_id, cand.track, cand.category, 5, "saved", None, attempts))
         echo(f"  [saved] {cand.task_id:<52} {meta.difficulty.value:<7} repairs={attempts}")
     save_generation_log(results_dir, records, tracks, seed)
+    from src.report import update_run_summary
+    llm_key = f"{settings.llm.provider}:{settings.llm.model or llm.name}"
+    update_run_summary(
+        results_dir,
+        timings={"analyze": t_analyze, "generate": t_generate, "validate": t_validate},
+        llm_stats={llm_key: llm.stats},
+        price_table=settings.llm.price_per_1m_tokens,
+    )
     return records
 
 

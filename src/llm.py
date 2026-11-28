@@ -122,6 +122,8 @@ class HTTPProvider:
         self.cache_hits = 0
         self.cache_misses = 0
         self.calls = 0
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
 
     def _api_key(self) -> str:
         env_name = f"{self.name.upper()}_API_KEY"
@@ -150,6 +152,7 @@ class HTTPProvider:
 
         self.cache_misses += 1
         key = self._api_key()
+        p_tok, c_tok = 0, 0
         if self.name == "gemini":
             payload = {
                 "systemInstruction": {"parts": [{"text": system}]},
@@ -157,6 +160,9 @@ class HTTPProvider:
                 "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
             }
             reply = _post_json(GEMINI_URL.format(model=self.model), {"Content-Type": "application/json", "x-goog-api-key": key}, payload)
+            usage = reply.get("usageMetadata") or {}
+            p_tok = int(usage.get("promptTokenCount") or 0)
+            c_tok = int(usage.get("candidatesTokenCount") or 0)
             try:
                 text = reply["candidates"][0]["content"]["parts"][0]["text"]
             except (KeyError, IndexError, TypeError) as exc:
@@ -177,15 +183,28 @@ class HTTPProvider:
                     reply = _post_json(OPENAI_STYLE_URLS[self.name], headers, fallback_payload)
                 else:
                     raise
+            usage = reply.get("usage") or {}
+            p_tok = int(usage.get("prompt_tokens") or 0)
+            c_tok = int(usage.get("completion_tokens") or 0)
             try:
                 text = reply["choices"][0]["message"]["content"]
             except (KeyError, IndexError, TypeError) as exc:
                 raise LLMOutputError(f"unexpected {self.name} reply shape") from exc
+        self.prompt_tokens += p_tok
+        self.completion_tokens += c_tok
         parsed = parse_llm_json(text)
         if cache_file is not None:
             cache_file.parent.mkdir(parents=True, exist_ok=True)
             cache_file.write_text(
-                json.dumps({"provider": self.name, "model": self.model, "reply": parsed}, sort_keys=True),
+                json.dumps(
+                    {
+                        "provider": self.name,
+                        "model": self.model,
+                        "reply": parsed,
+                        "usage": {"prompt_tokens": p_tok, "completion_tokens": c_tok},
+                    },
+                    sort_keys=True,
+                ),
                 encoding="utf-8",
             )
         return parsed
@@ -216,8 +235,16 @@ class LLMClient:
                 "calls": self.provider.calls,
                 "cache_hits": self.provider.cache_hits,
                 "cache_misses": self.provider.cache_misses,
+                "prompt_tokens": self.provider.prompt_tokens,
+                "completion_tokens": self.provider.completion_tokens,
             }
-        return {"calls": self._mock_calls, "cache_hits": 0, "cache_misses": 0}
+        return {
+            "calls": self._mock_calls,
+            "cache_hits": 0,
+            "cache_misses": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+        }
 
     @classmethod
     def from_spec(cls, spec: str, default_provider: str = "mock", cache: bool = True) -> "LLMClient":

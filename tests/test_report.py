@@ -92,3 +92,27 @@ def test_measured_difficulty_and_real_section(tmp_path):
     text = out.read_text(encoding="utf-8")
     assert "Heuristic vs measured difficulty agreement: 1/1 (100%)" in text
     assert "No real-model run yet" not in text
+
+
+def test_run_summary_json_and_report_section(tmp_path):
+    from src.report import update_run_summary
+
+    results_dir = tmp_path / "results"
+    tasks_dir = tmp_path / "tasks"
+    logs_dir = tmp_path / "logs"
+    results_dir.mkdir(); tasks_dir.mkdir(); logs_dir.mkdir()
+
+    summary = update_run_summary(
+        results_dir,
+        timings={"analyze": 1.2, "generate": 2.3, "validate": 4.5},
+        llm_stats={"groq:m1": {"calls": 3, "cache_hits": 1, "cache_misses": 2, "prompt_tokens": 1000, "completion_tokens": 500}},
+        price_table={"groq:m1": {"prompt": 1.0, "completion": 2.0}},
+    )
+    assert summary["timings"]["total"] == 8.0
+    assert summary["llm"]["groq:m1"]["estimated_cost_usd"] == 0.002
+
+    out = build_report(results_dir, tasks_dir, logs_dir)
+    html_text = out.read_text(encoding="utf-8")
+    assert "Run summary" in html_text
+    assert "groq:m1" in html_text
+    assert "1000" in html_text and "500" in html_text

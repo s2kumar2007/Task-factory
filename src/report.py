@@ -44,6 +44,34 @@ def load_repairs(logs_dir: Path) -> List[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def update_run_summary(
+    results_dir: Path,
+    timings: Optional[Dict[str, float]] = None,
+    llm_stats: Optional[Dict[str, Dict[str, int]]] = None,
+    price_table: Optional[Dict[str, Dict[str, float]]] = None,
+) -> Dict[str, object]:
+    """Merge stage timings and per-provider/model LLM call/token/cache stats into results/run_summary.json."""
+    results_dir.mkdir(parents=True, exist_ok=True)
+    path = results_dir / "run_summary.json"
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"timings": {}, "llm": {}}
+    if timings:
+        for k, v in timings.items():
+            data["timings"][k] = round(float(v), 2)
+        stage_keys = ("analyze", "generate", "validate", "repair", "eval", "report")
+        data["timings"]["total"] = round(sum(float(data["timings"].get(k, 0.0)) for k in stage_keys), 2)
+    if llm_stats:
+        for key, st in llm_stats.items():
+            cur = data["llm"].setdefault(key, {"calls": 0, "cache_hits": 0, "cache_misses": 0, "prompt_tokens": 0, "completion_tokens": 0})
+            for field in ("calls", "cache_hits", "cache_misses", "prompt_tokens", "completion_tokens"):
+                cur[field] = cur.get(field, 0) + int(st.get(field, 0))
+            if price_table and key in price_table:
+                prices = price_table[key]
+                cost = (cur["prompt_tokens"] * prices.get("prompt", 0.0) + cur["completion_tokens"] * prices.get("completion", 0.0)) / 1_000_000
+                cur["estimated_cost_usd"] = round(cost, 6)
+    path.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8", newline="\n")
+    return data
+
+
 def classify_failure_reason(error: str, gate: str = "") -> str:
     low = (error or "").lower()
     if "git apply failed" in low or "patch failed" in low or "does not apply" in low or "patch_apply_error" in low:
@@ -317,6 +345,24 @@ def build_report(results_dir: Path, tasks_dir: Path, logs_dir: Optional[Path] = 
           html.escape(t["category"]), html.escape(", ".join(t["target_files"])),
           "n/a" if t["validation"]["mutation_score"] is None else f"{t['validation']['mutation_score']:.2f}",
           str(t["validation"]["repair_attempts_used"]), f"{t['validation']['execution_time_sec']:.1f}"] for t in tasks]))
+    parts.append("<h2>6. Run summary (calls, tokens, cache &amp; timing)</h2>")
+    summary_path = results_dir / "run_summary.json"
+    if summary_path.exists():
+        run_sum = json.loads(summary_path.read_text(encoding="utf-8"))
+        llm_rows = [
+            [html.escape(k), str(v.get("calls", 0)), str(v.get("cache_hits", 0)), str(v.get("cache_misses", 0)),
+             str(v.get("prompt_tokens", 0)), str(v.get("completion_tokens", 0)),
+             f"${v['estimated_cost_usd']:.6f}" if "estimated_cost_usd" in v else "n/a"]
+            for k, v in sorted(run_sum.get("llm", {}).items())
+        ]
+        if llm_rows:
+            parts.append(_table(["Provider / Model", "Calls", "Cache hits", "Cache misses", "Prompt tokens", "Completion tokens", "Est. cost"], llm_rows))
+        timings = run_sum.get("timings", {})
+        if timings:
+            t_rows = [[html.escape(k), f"{float(v):.2f}s"] for k, v in timings.items()]
+            parts.append(_table(["Stage", "Wall-clock time"], t_rows))
+    else:
+        parts.append("<p>No run summary recorded yet.</p>")
     parts.append("</body></html>")
     out = results_dir / "report.html"
     out.write_text("\n".join(parts))

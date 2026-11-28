@@ -52,7 +52,8 @@ def cmd_generate(args, settings: Settings) -> int:
     counts = funnel(records)
     print("funnel: " + " -> ".join(f"{name} {counts[name]}" for name in FUNNEL_STAGES))
     s = llm.stats
-    print(f"llm stats: calls={s['calls']} cache_hits={s['cache_hits']} cache_misses={s['cache_misses']}")
+    print(f"llm stats: calls={s['calls']} cache_hits={s['cache_hits']} cache_misses={s['cache_misses']} "
+          f"tokens={s['prompt_tokens']}+{s['completion_tokens']}")
     return 0
 
 
@@ -62,7 +63,8 @@ def cmd_eval(args, settings: Settings) -> int:
     models = [x.strip() for x in args.models.split(",") if x.strip()]
     box = make_sandbox(settings)
     print(f"evaluating {models} on the saved tasks (sandbox: {box.mode})")
-    out = evaluate(models, resolve(settings.tasks_dir), resolve(settings.repo), box, settings.seed, resolve(settings.results_dir))
+    out = evaluate(models, resolve(settings.tasks_dir), resolve(settings.repo), box, settings.seed,
+                   resolve(settings.results_dir), price_table=settings.llm.price_per_1m_tokens)
     for name, stats in out["models"].items():
         by_d = ", ".join(f"{d} {s['passed']}/{s['n']}" for d, s in stats["by_difficulty"].items())
         by_t = ", ".join(f"track {t} {s['passed']}/{s['n']}" for t, s in stats["by_track"].items())
@@ -72,8 +74,12 @@ def cmd_eval(args, settings: Settings) -> int:
 
 
 def cmd_report(args, settings: Settings) -> int:
-    from src.report import build_report
+    import time
+    from src.report import build_report, update_run_summary
 
+    t0 = time.monotonic()
+    out = build_report(resolve(settings.results_dir), resolve(settings.tasks_dir), resolve(settings.logs_dir))
+    update_run_summary(resolve(settings.results_dir), timings={"report": time.monotonic() - t0})
     out = build_report(resolve(settings.results_dir), resolve(settings.tasks_dir), resolve(settings.logs_dir))
     print(f"wrote {out}")
     return 0

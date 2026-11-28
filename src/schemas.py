@@ -231,6 +231,7 @@ class LLMSettings(BaseModel):
     provider: str = "mock"
     model: Optional[str] = None
     cache: bool = True
+    price_per_1m_tokens: Dict[str, Dict[str, float]] = Field(default_factory=dict)
 
 
 class GenerationSettings(BaseModel):

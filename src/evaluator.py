@@ -115,15 +115,21 @@ def compute_measured_difficulty(records: List[EvalRecord]) -> Dict[str, str]:
 
 
 def evaluate(models: List[str], tasks_dir: Path, repo: Path, box: Sandbox, seed: int, results_dir: Path,
-             echo: Callable[[str], None] = print) -> Dict[str, object]:
+             echo: Callable[[str], None] = print, price_table: Dict[str, Dict[str, float]] = None) -> Dict[str, object]:
+    import time
+    from src.report import update_run_summary
+
+    t0 = time.monotonic()
     task_dirs = TaskBank(tasks_dir).task_dirs()
     if not task_dirs:
         raise SystemExit(f"no tasks found in {tasks_dir}; run `python main.py generate` first")
     records: List[EvalRecord] = []
+    llm_stats: Dict[str, Dict[str, int]] = {}
     for spec in models:
         client = LLMClient.from_spec(spec)
         rows = [solve_task(client, d, repo, box, seed) for d in task_dirs]
         records += rows
+        llm_stats[spec] = client.stats
         echo(f"  {client.name:<14} Pass@1 = {sum(r.passed for r in rows)}/{len(rows)}")
     output = {
         "seed": seed,
@@ -134,4 +140,5 @@ def evaluate(models: List[str], tasks_dir: Path, repo: Path, box: Sandbox, seed:
     }
     results_dir.mkdir(parents=True, exist_ok=True)
     (results_dir / "eval.json").write_text(json.dumps(output, indent=2, sort_keys=True))
+    update_run_summary(results_dir, timings={"eval": time.monotonic() - t0}, llm_stats=llm_stats, price_table=price_table)
     return output

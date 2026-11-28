@@ -16,6 +16,7 @@ llm:
   provider: mock
   model: null
   cache: true
+  price_per_1m_tokens: {}
 
 generation:
   n_per_track: 10

@@ -80,11 +80,11 @@ def test_cache_hit_miss_and_no_secrets(monkeypatch, tmp_path):
     assert client.complete_json("generate_a", "sys", "prompt-1") == {"n": 1}
     assert client.complete_json("generate_a", "sys", "prompt-1") == {"n": 1}
     assert net_calls == 1
-    assert client.stats == {"calls": 2, "cache_hits": 1, "cache_misses": 1}
+    assert client.stats == {"calls": 2, "cache_hits": 1, "cache_misses": 1, "prompt_tokens": 0, "completion_tokens": 0}
 
     assert client.complete_json("generate_a", "sys", "prompt-2") == {"n": 2}
     assert net_calls == 2
-    assert client.stats == {"calls": 3, "cache_hits": 1, "cache_misses": 2}
+    assert client.stats == {"calls": 3, "cache_hits": 1, "cache_misses": 2, "prompt_tokens": 0, "completion_tokens": 0}
 
     cached_files = list((tmp_path / "c").glob("*.json"))
     assert len(cached_files) == 2
@@ -156,3 +156,29 @@ def test_list_models_cli_with_and_without_key(monkeypatch, capsys):
     monkeypatch.setattr(llm, "_get_json", lambda url, headers, timeout=30: {"data": [{"id": "b"}, {"id": "a"}]})
     assert cli.main(["list-models", "--provider", "nvidia"]) == 0
     assert capsys.readouterr().out.splitlines() == ["a", "b"]
+
+
+def test_token_usage_tracked_for_openai_and_gemini(monkeypatch, tmp_path):
+    monkeypatch.setenv("GROQ_API_KEY", "k")
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+
+    def fake_post(url, headers, payload, timeout=90):
+        if "generativelanguage" in url:
+            return {
+                "candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}],
+                "usageMetadata": {"promptTokenCount": 120, "candidatesTokenCount": 30},
+            }
+        return {
+            "choices": [{"message": {"content": '{"ok": true}'}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 25},
+        }
+
+    monkeypatch.setattr(llm, "_post_json", fake_post)
+    g_client = LLMClient("groq", cache=True, cache_dir=tmp_path / "c")
+    g_client.complete_json("generate_a", "s", "u")
+    g_client.complete_json("generate_a", "s", "u")  # cache hit does not add network tokens
+    assert g_client.stats == {"calls": 2, "cache_hits": 1, "cache_misses": 1, "prompt_tokens": 100, "completion_tokens": 25}
+
+    gem_client = LLMClient("gemini", cache=False, cache_dir=tmp_path / "c")
+    gem_client.complete_json("generate_a", "s", "u2")
+    assert gem_client.stats == {"calls": 1, "cache_hits": 0, "cache_misses": 1, "prompt_tokens": 120, "completion_tokens": 30}
