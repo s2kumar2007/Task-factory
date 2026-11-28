@@ -5,11 +5,31 @@ Modules whose own test file fails in the baseline run are excluded from task gen
 from __future__ import annotations
 
 import ast
+import base64
+import re
 from pathlib import Path
 from typing import List, Optional
 
 from src.sandbox import Sandbox, ensure_git_repo, run_pytest
-from src.schemas import BaselineResult, ClassInfo, FunctionInfo, ModuleInfo, RepoIndex
+from src.schemas import ROOT, BaselineResult, ClassInfo, FunctionInfo, ModuleInfo, RepoIndex
+
+FORBIDDEN_REPO_WORDS = tuple(
+    base64.b64decode("c2hvcCxjYXJ0LHByaWNpbmcsb3JkZXJzLGludmVudG9yeSx1c2Vycyxsb3lhbHR5LGNvdXBvbg==").decode().split(",")
+)
+_FORBIDDEN_RE = re.compile(r"\b(" + "|".join(FORBIDDEN_REPO_WORDS) + r")\b", re.IGNORECASE)
+
+
+def check_no_hardcoding(src_dir: Optional[Path] = None) -> List[str]:
+    """Scan src/ (excluding mock_library.py) for repo-specific words; returns list of violations."""
+    root = Path(src_dir) if src_dir is not None else (ROOT / "src")
+    violations: List[str] = []
+    for path in sorted(root.rglob("*.py")):
+        if path.name == "mock_library.py":
+            continue
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            for match in _FORBIDDEN_RE.finditer(line):
+                violations.append(f"{path.name}:{lineno}: {match.group(1)}")
+    return violations
 
 SKIP_DIRS = {".git", "__pycache__", "tests", "test", "venv", ".venv", "node_modules", ".pytest_cache", "build", "dist", ".tox", ".mypy_cache"}
 

@@ -19,10 +19,16 @@ from src.schemas import ROOT, LLMOutputError, parse_llm_json
 
 DEFAULT_CACHE_DIR = ROOT / ".cache" / "llm"
 
-DEFAULT_MODELS = {"gemini": "gemini-2.0-flash", "groq": "llama-3.3-70b-versatile", "deepseek": "deepseek-chat"}
+DEFAULT_MODELS = {
+    "gemini": "gemini-2.0-flash",
+    "groq": "llama-3.3-70b-versatile",
+    "deepseek": "deepseek-chat",
+    "nvidia": "meta/llama-3.3-70b-instruct",
+}
 OPENAI_STYLE_URLS = {
     "groq": "https://api.groq.com/openai/v1/chat/completions",
     "deepseek": "https://api.deepseek.com/chat/completions",
+    "nvidia": "https://integrate.api.nvidia.com/v1/chat/completions",
 }
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
@@ -77,7 +83,7 @@ class HTTPProvider:
         self, name: str, model: Optional[str] = None, cache: bool = True, cache_dir: Optional[Path] = None,
     ) -> None:
         if name not in DEFAULT_MODELS:
-            raise LLMError(f"unknown provider '{name}' (use mock, gemini, groq or deepseek)")
+            raise LLMError(f"unknown provider '{name}' (use mock, gemini, groq, deepseek or nvidia)")
         self.name = name
         self.model = model or DEFAULT_MODELS[name]
         self.cache = cache and os.environ.get("LLM_CACHE", "").strip().lower() not in ("0", "false", "no")

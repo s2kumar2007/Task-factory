@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 import main as cli
-from src.analyzer import analyze_repo, detect_test_dir
+from src.analyzer import analyze_repo, check_no_hardcoding, detect_test_dir
 from src.generator import estimate_difficulty, generate_track_a
 from src.llm import LLMClient
 from src.sandbox import Sandbox
@@ -78,3 +78,8 @@ def test_cli_repo_flag_overrides_settings(monkeypatch, tmp_path):
         rc = cli.main([cmd, "--repo", "repos/text-utils", *extra])
         assert rc == 0
         assert called[cmd] == "repos/text-utils"
+
+
+def test_no_hardcoding_in_src():
+    assert check_no_hardcoding() == []
+    assert cli.main(["check-hardcoding"]) == 0

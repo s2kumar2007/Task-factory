@@ -109,3 +109,19 @@ def test_llm_cache_env_disabled(monkeypatch, tmp_path):
     assert client.complete_json("generate_a", "sys", "same") == {"n": 2}
     assert net_calls == 2
     assert client.stats["cache_hits"] == 0
+
+
+def test_real_providers_never_import_mock_library(monkeypatch, tmp_path):
+    import sys
+    monkeypatch.delitem(sys.modules, "src.mock_library", raising=False)
+    for provider in ("groq", "deepseek", "nvidia", "gemini"):
+        monkeypatch.setenv(f"{provider.upper()}_API_KEY", "k")
+        if provider == "gemini":
+            reply = {"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]}
+        else:
+            reply = {"choices": [{"message": {"content": '{"ok": true}'}}]}
+        monkeypatch.setattr(llm, "_post_json", lambda *a, _r=reply, **k: _r)
+        client = LLMClient(provider, cache=False, cache_dir=tmp_path / "c")
+        assert client.complete_json("generate_a", "s", "u") == {"ok": True}
+        assert client.supported_slots("A") is None
+        assert "src.mock_library" not in sys.modules

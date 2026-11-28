@@ -161,7 +161,9 @@ Because a missing function normally makes a test fail with `ImportError`/`Attrib
 **Reproducibility.** Task ids are deterministic (`<track>-<module>-<type>-s<seed>`), all random choices use seeded RNGs, the mock provider is deterministic, and the sandbox pins `PYTHONHASHSEED`.
 Running `python main.py run-all --seed 42` twice produced byte-identical task files, identical gate results (apart from wall-clock timings), the same funnel and an identical `results/eval.json`.
 
-## Results (`python main.py run-all --seed 42`, mock provider)
+## Results (`python main.py run-all --seed 42`, **MOCK** provider)
+
+> **MOCK provenance:** All numbers below were produced with `provider: mock` (`mock/mock`) and simulated benchmark models (`mock-weak`, `mock-medium`, `mock-strong`), not a real LLM. Real-LLM runs require setting `LLM_PROVIDER` and API keys.
 
 Funnel (candidates that survive each stage, after repairs):
 

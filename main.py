@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from src.analyzer import analyze_repo
+from src.analyzer import analyze_repo, check_no_hardcoding
 from src.llm import LLMClient
 from src.sandbox import Sandbox
 from src.validators import Validator, load_task_dir
@@ -114,6 +114,17 @@ def cmd_validate(args, settings: Settings) -> int:
     return 0 if result.passed else 1
 
 
+def cmd_check_hardcoding(args, settings: Settings) -> int:
+    violations = check_no_hardcoding()
+    if violations:
+        for v in violations:
+            print(f"  {v}")
+        print(f"FAIL ({len(violations)} repo-specific string(s) found in src/)")
+        return 1
+    print("PASS (no repo-specific strings in src/ outside mock_library.py)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="main.py", description="Coding task factory")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -138,6 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--n", type=int, default=0, help="tasks per track (default: generation.n_per_track in settings)")
     p.add_argument("--no-cache", action="store_true", help="disable the LLM disk cache")
+    sub.add_parser("check-hardcoding", help="verify src/ has no repo-specific strings outside mock_library.py")
     return parser
 
 
@@ -145,6 +157,7 @@ COMMANDS = {
     "analyze": cmd_analyze, "generate": cmd_generate,
     "validate": cmd_validate, "eval": cmd_eval,
     "report": cmd_report, "run-all": cmd_run_all,
+    "check-hardcoding": cmd_check_hardcoding,
 }
 
 
@@ -155,7 +168,7 @@ def main(argv=None) -> int:
         settings.repo = args.repo
     if getattr(args, "no_cache", False):
         settings.llm.cache = False
-    if args.command != "report" and not settings.repo:
+    if args.command not in ("report", "check-hardcoding") and not settings.repo:
         print("error: no --repo specified and settings.yaml has no repo", file=sys.stderr)
         return 2
     return COMMANDS[args.command](args, settings)

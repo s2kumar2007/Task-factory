@@ -132,8 +132,8 @@ class ClassInfo(BaseModel):
 
 
 class ModuleInfo(BaseModel):
-    path: str                       # relative to the repo, e.g. shop/pricing.py
-    module: str                     # dotted name, e.g. shop.pricing
+    path: str                       # relative to the repo, e.g. pkg/mod.py
+    module: str                     # dotted name, e.g. pkg.mod
     docstring: Optional[str] = None
     imports: List[str]
     functions: List[FunctionInfo]
@@ -196,6 +196,8 @@ class TaskMetadata(BaseModel):
     difficulty: Difficulty
     category: str
     target_files: List[str]
+    provider: str = "unknown"
+    model: str = "unknown"
     validation: ValidationInfo
 
 
