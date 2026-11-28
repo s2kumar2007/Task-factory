@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -69,6 +70,16 @@ def build_metadata(
     )
 
 
+def _git_head(repo: Path) -> str:
+    try:
+        proc = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, timeout=5)
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    except OSError:
+        pass
+    return "unknown"
+
+
 def run_generation(
     settings: Settings, llm: LLMClient, box: Sandbox, repo: Path, tasks_dir: Path, results_dir: Path, logs_dir: Path,
     tracks: List[str], n: int, seed: int, echo: Callable[[str], None] = print,
@@ -103,7 +114,13 @@ def run_generation(
             echo(f"  [duplicate] {cand.task_id}: {duplicate}")
             continue
         meta = build_metadata(cand, result, attempts, time.monotonic() - start, settings, packages=index.packages)
-        bank.save(cand, meta)
+        bank.save(
+            cand,
+            meta,
+            base_commit=_git_head(repo),
+            created_with={"provider": settings.llm.provider, "model": settings.llm.model or llm.name},
+            seed=seed,
+        )
         records.append(TaskRecord(cand.task_id, cand.track, cand.category, 5, "saved", None, attempts))
         echo(f"  [saved] {cand.task_id:<52} {meta.difficulty.value:<7} repairs={attempts}")
     save_generation_log(results_dir, records, tracks, seed)

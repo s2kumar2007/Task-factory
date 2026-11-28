@@ -1,9 +1,10 @@
-"""Task bank: tasks/<task_id>/{prompt.md, solution.patch, test_task.py, metadata.json[, bug.patch]} with a diversity filter."""
+"""Task bank: tasks/<task_id>/{prompt.md, instruction.md, solution.patch, test_task.py, metadata.json, task.toml[, bug.patch]}."""
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -41,15 +42,41 @@ class TaskBank:
                 return f"prompt TF-IDF similarity {sims[best]:.2f} with {existing[best][0].task_id}"
         return None
 
-    def save(self, cand: Candidate, metadata: TaskMetadata) -> Path:
+    def save(
+        self,
+        cand: Candidate,
+        metadata: TaskMetadata,
+        base_commit: str = "unknown",
+        created_with: Optional[Dict[str, str]] = None,
+        seed: Optional[int] = None,
+    ) -> Path:
         target = self.dir / cand.task_id
         if target.exists():
             shutil.rmtree(target)       # same id = same task regenerated: overwrite, keep runs idempotent
         target.mkdir(parents=True)
-        (target / "prompt.md").write_text(cand.prompt_md if cand.prompt_md.endswith("\n") else cand.prompt_md + "\n", encoding="utf-8", newline="\n")
+        prompt_text = cand.prompt_md if cand.prompt_md.endswith("\n") else cand.prompt_md + "\n"
+        (target / "prompt.md").write_text(prompt_text, encoding="utf-8", newline="\n")
+        (target / "instruction.md").write_text(prompt_text, encoding="utf-8", newline="\n")
         (target / "solution.patch").write_text(cand.solution_patch if cand.solution_patch.endswith("\n") else cand.solution_patch + "\n", encoding="utf-8", newline="\n")
         (target / "test_task.py").write_text(cand.test_code, encoding="utf-8", newline="\n")
         if cand.setup_patch:
             (target / "bug.patch").write_text(cand.setup_patch, encoding="utf-8", newline="\n")
         (target / "metadata.json").write_text(metadata.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n")
+        cw = created_with or {"provider": "unknown", "model": "unknown"}
+        toml_lines = [
+            f"task_id = {json.dumps(metadata.task_id)}",
+            f"repo = {json.dumps(metadata.repo)}",
+            f"base_commit = {json.dumps(base_commit)}",
+            f"track = {json.dumps(metadata.track.value)}",
+            f"category = {json.dumps(metadata.category)}",
+            f"difficulty = {json.dumps(metadata.difficulty.value)}",
+            f"target_files = {json.dumps(metadata.target_files)}",
+            f"seed = {int(seed) if seed is not None else 0}",
+            "",
+            "[created_with]",
+            f"provider = {json.dumps(str(cw.get('provider', 'unknown')))}",
+            f"model = {json.dumps(str(cw.get('model', 'unknown')))}",
+            "",
+        ]
+        (target / "task.toml").write_text("\n".join(toml_lines), encoding="utf-8", newline="\n")
         return target

@@ -55,13 +55,14 @@ def is_assertion_failure(message: str) -> bool:
 
 
 def load_task_dir(path: Path, task_id: Optional[str] = None) -> Candidate:
-    """Read prompt.md / solution.patch / test_task.py (and bug.patch for Track B) from a task folder."""
+    """Read prompt.md (or instruction.md) / solution.patch / test_task.py (and bug.patch for Track B) from a task folder."""
     path = Path(path)
     setup = path / "bug.patch"
+    prompt_path = path / "prompt.md" if (path / "prompt.md").exists() else path / "instruction.md"
     return Candidate(
         task_id=task_id or path.name, track="B" if setup.exists() else "A", category="", slot="", target_files=[],
-        prompt_md=(path / "prompt.md").read_text(), solution_patch=(path / "solution.patch").read_text(),
-        test_code=(path / "test_task.py").read_text(), setup_patch=setup.read_text() if setup.exists() else "",
+        prompt_md=prompt_path.read_text(encoding="utf-8"), solution_patch=(path / "solution.patch").read_text(encoding="utf-8"),
+        test_code=(path / "test_task.py").read_text(encoding="utf-8"), setup_patch=setup.read_text(encoding="utf-8") if setup.exists() else "",
     )
 
 

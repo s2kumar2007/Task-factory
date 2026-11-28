@@ -59,6 +59,31 @@ def test_flawed_first_attempt_is_repaired_and_logged(index, tmp_path):
     assert record["task_id"] == cand.task_id and record["outcome"] == "fixed" and record["gate"].startswith("gate")
 
 
+def test_task_bank_writes_swebench_files_and_loads_old_folders(index, tmp_path):
+    import tomllib
+    from src.validators import load_task_dir
+
+    tasks_dir = tmp_path / "tasks"
+    run_generation(SETTINGS, MOCK, BOX, REPO, tasks_dir, tmp_path / "results", tmp_path / "logs", ["A"], 1, 42, echo=lambda *_: None)
+    saved = list(tasks_dir.iterdir())
+    assert len(saved) == 1
+    task_dir = saved[0]
+    assert (task_dir / "prompt.md").read_text(encoding="utf-8") == (task_dir / "instruction.md").read_text(encoding="utf-8")
+    toml_data = tomllib.loads((task_dir / "task.toml").read_text(encoding="utf-8"))
+    assert toml_data["task_id"] == task_dir.name
+    assert toml_data["repo"] == REPO.name
+    assert toml_data["base_commit"] != ""
+    assert toml_data["track"] == "A"
+    assert toml_data["seed"] == 42
+    assert toml_data["created_with"]["provider"] == "mock"
+
+    # Old folder without instruction.md / task.toml still loads cleanly
+    (task_dir / "instruction.md").unlink()
+    (task_dir / "task.toml").unlink()
+    loaded = load_task_dir(task_dir)
+    assert loaded.task_id == task_dir.name and loaded.prompt_md
+
+
 def test_unrepairable_task_is_discarded_after_two_attempts(index, tmp_path):
     cand = _pick(index, "A", True)
     log = tmp_path / "repairs.jsonl"

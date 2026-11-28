@@ -115,7 +115,7 @@ Each task folder:
 
 ```
 tasks/<task_id>/
-  prompt.md  solution.patch  test_task.py  metadata.json
+  prompt.md  instruction.md  solution.patch  test_task.py  metadata.json  task.toml
   bug.patch            (Track B only: creates the buggy starting state; solution.patch is relative to it)
 ```
 
