@@ -54,13 +54,30 @@ def cmd_generate(args, settings: Settings) -> int:
     return 0
 
 
+def cmd_eval(args, settings: Settings) -> int:
+    from src.evaluator import evaluate
+
+    models = [x.strip() for x in args.models.split(",") if x.strip()]
+    box = make_sandbox(settings)
+    print(f"evaluating {models} on the saved tasks (sandbox: {box.mode})")
+    out = evaluate(models, resolve(settings.tasks_dir), resolve(settings.repo), box, settings.seed, resolve(settings.results_dir))
+    for name, stats in out["models"].items():
+        by_d = ", ".join(f"{d} {s['passed']}/{s['n']}" for d, s in stats["by_difficulty"].items())
+        by_t = ", ".join(f"track {t} {s['passed']}/{s['n']}" for t, s in stats["by_track"].items())
+        print(f"  {name:<12} Pass@1 {stats['pass_at_1']:.2f}  [{by_d}]  [{by_t}]  failures: {stats['failure_types'] or 'none'}")
+    print(f"saved {resolve(settings.results_dir) / 'eval.json'}")
+    return 0
+
+
 def cmd_validate(args, settings: Settings) -> int:
     task_dir = resolve(args.task) if not Path(args.task).exists() else Path(args.task).resolve()
     task = load_task_dir(task_dir)
     validator = Validator(resolve(settings.repo), make_sandbox(settings), settings.validation)
     result = validator.run_gates(task)
+    if result.passed:
+        result = validator.validate_all(task)
     for gate in result.gates:
-        print(f"  {gate.name:<7} {'PASS' if gate.passed else 'FAIL'}  ({gate.duration_sec:.1f}s)  {gate.detail.splitlines()[0]}")
+        print(f"  {gate.name:<9} {'PASS' if gate.passed else 'FAIL'}  ({gate.duration_sec:.1f}s)  {gate.detail.splitlines()[0]}")
     if not result.passed:
         print(f"\n{result.first_failure.detail}")
     print(f"\n{task.task_id}: {'VALID' if result.passed else 'INVALID'}")
@@ -95,7 +112,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 COMMANDS = {
     "analyze": cmd_analyze, "generate": cmd_generate,
-    "validate": cmd_validate, "eval": not_ready("eval"),
+    "validate": cmd_validate, "eval": cmd_eval,
     "report": not_ready("report"), "run-all": not_ready("run-all"),
 }
 

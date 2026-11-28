@@ -54,7 +54,7 @@ class _Offsets:
         return self.at(node.end_lineno, node.end_col_offset)
 
 
-def _function_ranges(tree: ast.AST) -> List[Tuple[int, int, str]]:
+def function_ranges(tree: ast.AST) -> List[Tuple[int, int, str]]:
     ranges: List[Tuple[int, int, str]] = []
 
     def walk(node: ast.AST, prefix: str) -> None:
@@ -76,7 +76,7 @@ def find_mutations(source: str, path: str = "<src>", kinds: Optional[Sequence[st
     kinds = set(kinds or ALL_KINDS)
     tree = ast.parse(source)
     off = _Offsets(source)
-    ranges = _function_ranges(tree)
+    ranges = function_ranges(tree)
     found: List[Mutation] = []
 
     def func_at(lineno: int) -> str:

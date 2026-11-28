@@ -49,3 +49,13 @@
   - The mock provider simulates model mistakes (about 1 in 5 first attempts is flawed: always-passing test, import error, or a patch that does not apply; a few are never repaired) so the healer has real work. `mock-clean` is a fault-free variant used by unit tests.
   - Track B tests use `expect_error` / `must_run` (added to the test prelude) so wrong results and wrong exceptions are assertion-style failures for Gate 1.
   - `generate` does not wipe tasks/; the same task id overwrites itself (idempotent). `run-all` will start from an empty bank.
+
+## Phase 7: flakiness, mutation score, interface check, evaluator
+- Built: in src/validators.py `flakiness` (3 fresh runs of test_task.py after the patch, signatures must be identical and green), `mutation_score` (up to 10 seeded AST mutations of the code the solution adds or of the functions it changes; killed = tests no longer pass; score = killed/total; min 0.5), `interface_check` (every NEW function/class/method/parameter/constant/field that the tests use must appear in prompt.md); `validate_all` runs them after gates 1-3; src/evaluator.py (model sees prompt.md + top-4 TF-IDF-relevant source files only; patch applied in a fresh sandbox; hidden test + regression suite; failure types patch_apply_error / forbidden_path / empty_patch / hidden_test_failure / regression_failure / timeout / model_error; Pass@1 per model, difficulty and track; results/eval.json); simulated models mock-weak / mock-medium / mock-strong.
+- Test result: full suite passes (see Phase 8 for the final count).
+- Example (seed 42, 18 saved tasks): Pass@1 mock-weak 0.44, mock-medium 0.83, mock-strong 0.94.
+- Assumptions / notes:
+  - Mutation score is None (not penalised) for solutions with no mutable code, e.g. a method whose body is a single call.
+  - The mock "models" read the reference patch from the task folder and succeed with a difficulty-dependent probability; they prove the benchmark harness works offline, not real model quality. Real models are plugged in with `--models groq:llama-3.3-70b-versatile,gemini:gemini-2.0-flash` plus API keys.
+  - A model may reply with `{"patch": ...}` or `{"files": {path: full content}}` (the diff is then computed here); patches touching tests/, test_task.py, conftest.py or pytest.ini are rejected.
+  - Two Track B candidates (swapped and/or in validate_email, off-by-one in remove_stock) are equivalent mutants that no test can catch; they are discarded by Gate 1 after the repair attempts, which is the intended behaviour.

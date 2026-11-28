@@ -7,12 +7,17 @@ Gate 3: after solution.patch, the repo's existing tests must PASS.
 """
 from __future__ import annotations
 
+import ast
+import hashlib
+import random
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
 from src.generator import Candidate
+from src.mutator import ALL_KINDS, apply_mutation, find_mutations, function_ranges
 from src.sandbox import PytestResult, Sandbox, run_pytest
 from src.schemas import ValidationSettings
 
@@ -26,6 +31,7 @@ class GateResult:
     passed: bool
     detail: str          # what a human (or the repair LLM) needs to see when it fails
     duration_sec: float = 0.0
+    score: Optional[float] = None    # mutation score for the 'mutation' check
 
 
 @dataclass
@@ -127,6 +133,146 @@ class Validator:
                 break
         return result
 
+    # -- extra checks -------------------------------------------------------------------
+    def flakiness(self, task: Candidate) -> GateResult:
+        """Run test_task.py after the patch several times (fresh workspace each); results must be identical and green."""
+        start = time.monotonic()
+        runs = max(self.settings.flaky_runs, 2)
+        signatures, last = [], None
+        for _ in range(runs):
+            res, error = self._run_test_task(task, apply_solution=True)
+            if res is None:
+                return GateResult("flaky", False, error, time.monotonic() - start)
+            signatures.append(res.signature())
+            last = res
+        identical = all(sig == signatures[0] for sig in signatures)
+        ok = identical and last.all_passed
+        detail = f"{runs} runs gave identical passing results" if ok else (
+            "results differ between runs (flaky test)" if not identical else f"tests fail after the patch:\n{last.tail()}")
+        return GateResult("flaky", ok, detail, time.monotonic() - start)
+
+    def mutation_score(self, task: Candidate) -> GateResult:
+        """Mutate the code the solution touches (about 10 small AST mutations); every mutant should make the tests fail."""
+        start = time.monotonic()
+        mutants = []   # (path, patched source, Mutation)
+        with self.box.workspace(self.repo, task.setup_patch or None) as work:
+            applied = self.box.apply_patch(work, task.solution_patch)
+            if not applied.ok:
+                return GateResult("mutation", False, f"git apply failed: {applied.stderr.strip()}", time.monotonic() - start, 0.0)
+            for path, lines in added_lines(task.solution_patch).items():
+                source = (work / path).read_text()
+                ranges = function_ranges(ast.parse(source))
+                for m in find_mutations(source, path, ALL_KINDS):
+                    in_changed_function = m.function != "<module>" and any(
+                        r[2] == m.function and any(r[0] <= n <= r[1] for n in lines) for r in ranges)
+                    if m.lineno in lines or in_changed_function:
+                        mutants.append((path, source, m))
+        seed = int(hashlib.sha1(task.task_id.encode()).hexdigest()[:8], 16)
+        random.Random(seed).shuffle(mutants)
+        mutants = mutants[: self.settings.mutation_count]
+        if not mutants:
+            return GateResult("mutation", True, "no mutable code in the solution; nothing to score", time.monotonic() - start, None)
+        survivors = []
+        for path, source, m in mutants:
+            with self.box.workspace(self.repo, task.setup_patch or None) as work:
+                self.box.apply_patch(work, task.solution_patch)
+                (work / path).write_text(apply_mutation(source, m))
+                (work / "test_task.py").write_text(task.test_code)
+                res = run_pytest(self.box, work, ["test_task.py"])
+            if res.all_passed:
+                survivors.append(m)
+        score = (len(mutants) - len(survivors)) / len(mutants)
+        ok = score >= self.settings.min_mutation_score
+        detail = f"mutation score {score:.2f} ({len(mutants) - len(survivors)}/{len(mutants)} mutants killed)"
+        if not ok:
+            detail += "; the tests are too weak, these mutants survived:\n" + "\n".join(m.describe() for m in survivors)
+        return GateResult("mutation", ok, detail, time.monotonic() - start, round(score, 3))
+
+    def interface_check(self, task: Candidate) -> GateResult:
+        """Every NEW name (function, class, method, parameter, constant, field) the tests use must appear in prompt.md."""
+        start = time.monotonic()
+        try:
+            used = used_names(task.test_code)
+        except SyntaxError:
+            return GateResult("interface", False, "test_task.py has a syntax error", time.monotonic() - start)
+        new: set = set()
+        with self.box.workspace(self.repo, task.setup_patch or None) as work:
+            before = {p: symbols((work / p).read_text()) if (work / p).exists() else set() for p in patch_files(task.solution_patch)}
+            applied = self.box.apply_patch(work, task.solution_patch)
+            if not applied.ok:
+                return GateResult("interface", False, f"git apply failed: {applied.stderr.strip()}", time.monotonic() - start)
+            for path, old in before.items():
+                new |= symbols((work / path).read_text()) - old
+        missing = sorted(n for n in new & used if not re.search(rf"\b{re.escape(n)}\b", task.prompt_md))
+        ok = not missing
+        detail = "all new names used by the tests are specified in prompt.md" if ok else (
+            f"the tests use names the prompt never mentions: {', '.join(missing)}. Name them (with signatures) in prompt_md.")
+        return GateResult("interface", ok, detail, time.monotonic() - start)
+
     def validate_all(self, task: Candidate) -> ValidationResult:
-        """Everything that must hold before a task is saved (gates 1-3; extra checks are added in a later phase)."""
-        return self.run_gates(task)
+        """Gates 1-3, then (only if they pass) the flakiness check, mutation score and interface check."""
+        result = self.run_gates(task)
+        if result.passed:
+            for check in (self.flakiness, self.mutation_score, self.interface_check):
+                result.gates.append(check(task))
+                if not result.gates[-1].passed:
+                    break
+        return result
+
+
+# ----------------------------------------------------------------------------- helpers for the extra checks
+def patch_files(patch: str) -> List[str]:
+    from src.sandbox import patch_paths
+    return patch_paths(patch)
+
+
+def added_lines(patch: str) -> "dict[str, set]":
+    """New-file line numbers of the lines a unified diff adds, per path."""
+    result: dict = {}
+    path, new_line = None, 0
+    for line in patch.splitlines():
+        if line.startswith("+++ b/"):
+            path = line[6:]
+            result.setdefault(path, set())
+        elif line.startswith("@@"):
+            match = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)", line)
+            new_line = int(match.group(1)) if match else 0
+        elif path and line.startswith("+") and not line.startswith("+++"):
+            result[path].add(new_line)
+            new_line += 1
+        elif path and line.startswith(" "):
+            new_line += 1
+    return result
+
+
+def symbols(source: str) -> set:
+    """Names a module defines: functions, classes, parameters, module/class-level assignments and annotated fields."""
+    names: set = set()
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            names.add(node.name)
+            names.update(a.arg for a in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs])
+        elif isinstance(node, ast.ClassDef):
+            names.add(node.name)
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        names.update(t.id for t in targets if isinstance(t, ast.Name))
+        if isinstance(node, ast.ClassDef):
+            names.update(n.target.id for n in node.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name))
+    return names
+
+
+def used_names(test_code: str) -> set:
+    """Identifiers a test file uses: names, attributes, keyword arguments and identifier-like strings (require(obj, "name"))."""
+    used: set = set()
+    for node in ast.walk(ast.parse(test_code)):
+        if isinstance(node, ast.Name):
+            used.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            used.add(node.attr)
+        elif isinstance(node, ast.keyword) and node.arg:
+            used.add(node.arg)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.isidentifier():
+            used.add(node.value)
+    return used

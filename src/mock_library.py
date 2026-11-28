@@ -1287,7 +1287,7 @@ def fault_for(ctx: dict) -> "tuple[str | None, bool]":
     if h % FAULT_PERSISTENT_MOD == 3:
         return "test_always_passes", True
     if h % 5 == 0:
-        kinds = ["test_always_passes", "import_error", "bad_patch"] if ctx["track"] == "A" else ["test_always_passes", "import_error"]
+        kinds = ["test_always_passes", "import_error", "bad_patch", "interface"] if ctx["track"] == "A" else ["test_always_passes", "import_error"]
         return kinds[(h // 5) % len(kinds)], False
     return None, False
 
@@ -1295,12 +1295,15 @@ def fault_for(ctx: dict) -> "tuple[str | None, bool]":
 FAULT_PERSISTENT_MOD = 17
 
 
-def _corrupt(bundle: dict, kind: str) -> dict:
+def _corrupt(bundle: dict, kind: str, slot: str = "") -> dict:
     bad = dict(bundle)
     if kind == "test_always_passes":
         bad["test_code"] = "def test_placeholder():\n    assert True\n"
     elif kind == "import_error":
         bad["test_code"] = "from shop.pricing import nonexistent_helper\n\n\n" + bundle["test_code"]
+    elif kind == "interface" and slot in SPEC_BY_SLOT:
+        for name in SPEC_BY_SLOT[slot].new_names:
+            bad["prompt_md"] = bad["prompt_md"].replace(name, "the new helper")
     elif kind == "bad_patch" and "solution_patch" in bad:
         lines = bad["solution_patch"].splitlines()
         i = next((n for n, l in enumerate(lines) if l.startswith(" ") and l.strip()), len(lines) - 1)
@@ -1312,7 +1315,7 @@ def _corrupt(bundle: dict, kind: str) -> dict:
 def _generate(ctx: dict) -> dict:
     clean = _clean_a(ctx) if ctx["track"] == "A" else _clean_b(ctx)
     kind, _ = fault_for(ctx)
-    return _corrupt(clean, kind) if kind else clean
+    return _corrupt(clean, kind, ctx["slot"]) if kind else clean
 
 
 def mock_generate_a(ctx: dict) -> dict:
@@ -1327,4 +1330,62 @@ def mock_repair(ctx: dict) -> dict:
     """The 'LLM' fixes its earlier mistake, except for persistent faults (it keeps repeating them)."""
     kind, persistent = fault_for(ctx)
     clean = _clean_a(ctx) if ctx["track"] == "A" else _clean_b(ctx)
-    return _corrupt(clean, kind) if persistent else clean
+    return _corrupt(clean, kind, ctx["slot"]) if persistent else clean
+
+
+# ------------------------------------------------------------------------------ simulated benchmark models
+SOLVE_RATES = {   # probability that a simulated model solves a task, by difficulty
+    "mock-strong": {"easy": 0.95, "medium": 0.85, "hard": 0.60},
+    "mock-medium": {"easy": 0.85, "medium": 0.60, "hard": 0.35},
+    "mock-weak": {"easy": 0.70, "medium": 0.40, "hard": 0.15},
+}
+
+
+def _unit(*parts: object) -> float:
+    return int(hashlib.sha1(":".join(map(str, parts)).encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
+
+
+def _semantic_break(patch: str) -> str:
+    """Change one added code line so the patch still applies but behaves differently."""
+    import re
+
+    lines = patch.splitlines()
+    swaps = [(">=", ">"), ("<=", "<"), ("==", "!="), (" > ", " >= "), (" < ", " <= "), (" + ", " - ")]
+    for i, line in enumerate(lines):
+        body = line[1:].strip()
+        if not line.startswith("+") or line.startswith("+++") or body.startswith(("#", '"""', "def ", "class ", "return f")):
+            continue
+        for old, new in swaps:
+            if old in line:
+                lines[i] = line.replace(old, new, 1)
+                return "\n".join(lines) + "\n"
+        if re.search(r"\b\d+\b", line):
+            lines[i] = re.sub(r"\b(\d+)\b", lambda m: str(int(m.group(1)) + 1), line, count=1)
+            return "\n".join(lines) + "\n"
+    return ""
+
+
+def mock_solve(ctx: dict) -> dict:
+    """Simulated model: it 'solves' a task with a probability that depends on model and difficulty.
+    (It reads the reference patch from the task folder, so the numbers demonstrate the harness, not real model skill.)"""
+    model = ctx["model"]
+    rates = SOLVE_RATES.get(model, SOLVE_RATES["mock-medium"])
+    patch = (Path(ctx["task_dir"]) / "solution.patch").read_text()
+    if _unit("solve", ctx["seed"], model, ctx["task_id"]) < rates[ctx["difficulty"]]:
+        return {"patch": patch}
+    roll = _unit("mistake", ctx["seed"], model, ctx["task_id"])
+    weak = model == "mock-weak"
+    if weak and roll < 0.3:
+        return {"patch": ""}
+    if weak and roll < 0.6:
+        lines = patch.splitlines()
+        i = next((n for n, l in enumerate(lines) if l.startswith(" ") and l.strip()), len(lines) - 1)
+        lines[i] = " # hallucinated context line"
+        return {"patch": "\n".join(lines) + "\n"}
+    broken = _semantic_break(patch)
+    if broken:
+        return {"patch": broken}
+    lines = patch.splitlines()
+    i = next((n for n, l in enumerate(lines) if l.startswith(" ") and l.strip()), len(lines) - 1)
+    lines[i] = " # hallucinated context line"
+    return {"patch": "\n".join(lines) + "\n"}
