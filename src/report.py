@@ -37,6 +37,69 @@ def load_tasks(tasks_dir: Path) -> List[dict]:
     return [json.loads((d / "metadata.json").read_text()) for d in bank.task_dirs()]
 
 
+def load_repairs(logs_dir: Path) -> List[dict]:
+    path = logs_dir / "repairs.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def classify_failure_reason(error: str, gate: str = "") -> str:
+    low = (error or "").lower()
+    if "git apply failed" in low or "patch failed" in low or "does not apply" in low or "patch_apply_error" in low:
+        return "patch did not apply"
+    if "collection/import error" in low or "importerror" in low or "modulenotfounderror" in low:
+        return "import error"
+    if "passes on the base" in low:
+        return "test passes on base"
+    if "non-assertion error" in low:
+        return "non-assertion failure"
+    if "timed out" in low:
+        return "timeout"
+    if gate == "interface" or "not mentioned in prompt" in low:
+        return "interface mismatch"
+    if gate == "mutation" or "survived" in low:
+        return "low mutation score"
+    if gate == "flaky":
+        return "flaky test"
+    if gate == "gate3" or "existing tests fail" in low:
+        return "regression failure"
+    if gate == "gate2" or "fails after applying" in low:
+        return "hidden test failure"
+    if gate == "generation":
+        return "generation / schema error"
+    if gate == "diversity":
+        return "near-duplicate filtered"
+    return "other"
+
+
+def failure_analysis(records: List[dict], repairs: List[dict]) -> Dict[str, object]:
+    """Summarize failures per gate, failure reasons, and repair success rates."""
+    gates_order = ["generation", "gate1", "gate2", "gate3", "flaky", "mutation", "interface", "diversity"]
+    gate_stats: Dict[str, Dict[str, object]] = {}
+    reasons: Dict[str, int] = defaultdict(int)
+
+    for r in repairs:
+        reasons[classify_failure_reason(r.get("error", ""), r.get("gate", ""))] += 1
+    for r in records:
+        if r.get("status") != "saved" and not r.get("repair_attempts_used"):
+            reasons[classify_failure_reason(r.get("note", ""), r.get("failed_check") or "")] += 1
+
+    for g in gates_order:
+        final_fail = sum(1 for r in records if r.get("status") != "saved" and r.get("failed_check") == g)
+        attempts = [r for r in repairs if r.get("gate") == g]
+        fixed = sum(1 for r in attempts if r.get("outcome") == "fixed")
+        if final_fail or attempts:
+            rate = f"{100 * fixed / len(attempts):.0f}%" if attempts else "n/a"
+            gate_stats[g] = {
+                "final_failures": final_fail,
+                "repair_attempts": len(attempts),
+                "repaired": fixed,
+                "repair_rate": rate,
+            }
+    return {"by_gate": gate_stats, "by_reason": dict(sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0])))}
+
+
 def diversity(tasks: List[dict]) -> Dict[str, Dict[str, List[dict]]]:
     table: Dict[str, Dict[str, List[dict]]] = defaultdict(lambda: defaultdict(list))
     for t in tasks:
@@ -119,10 +182,12 @@ def _stats(tasks: List[dict]) -> Dict[str, object]:
     }
 
 
-def build_report(results_dir: Path, tasks_dir: Path) -> Path:
+def build_report(results_dir: Path, tasks_dir: Path, logs_dir: Optional[Path] = None) -> Path:
     results_dir.mkdir(parents=True, exist_ok=True)
-    records, tasks = load_generation(results_dir), load_tasks(tasks_dir)
+    logs_dir = logs_dir or (results_dir.parent / "logs")
+    records, tasks, repairs = load_generation(results_dir), load_tasks(tasks_dir), load_repairs(logs_dir)
     counts = funnel_counts(records)
+    analysis = failure_analysis(records, repairs)
     eval_path = results_dir / "eval.json"
     evaluation: Optional[dict] = json.loads(eval_path.read_text()) if eval_path.exists() else None
     chart_funnel(counts, results_dir / "funnel.png")
@@ -184,7 +249,22 @@ def build_report(results_dir: Path, tasks_dir: Path) -> Path:
     else:
         parts.append("<p>No evaluation yet. Run <code>python main.py eval</code>.</p>")
 
-    parts.append("<h2>4. Saved tasks</h2>")
+    parts.append("<h2>4. Why candidates failed</h2>")
+    if analysis["by_gate"]:
+        parts.append(_table(
+            ["Gate / Stage", "Final failures", "Repair attempts", "Repaired", "Repair success rate"],
+            [[html.escape(g), str(d["final_failures"]), str(d["repair_attempts"]), str(d["repaired"]), html.escape(str(d["repair_rate"]))]
+             for g, d in analysis["by_gate"].items()],
+        ))
+    else:
+        parts.append("<p>No gate failures recorded.</p>")
+    if analysis["by_reason"]:
+        parts.append(_table(
+            ["Failure reason", "Count"],
+            [[html.escape(reason), str(count)] for reason, count in analysis["by_reason"].items()],
+        ))
+
+    parts.append("<h2>5. Saved tasks</h2>")
     parts.append(_table(
         ["Task", "Track", "Difficulty", "Type", "Files", "Mutation score", "Repairs", "Time (s)"],
         [[html.escape(t["task_id"]), t["track"], t["difficulty"], html.escape(t["category"]), html.escape(", ".join(t["target_files"])),

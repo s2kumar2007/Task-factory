@@ -74,7 +74,7 @@ def cmd_eval(args, settings: Settings) -> int:
 def cmd_report(args, settings: Settings) -> int:
     from src.report import build_report
 
-    out = build_report(resolve(settings.results_dir), resolve(settings.tasks_dir))
+    out = build_report(resolve(settings.results_dir), resolve(settings.tasks_dir), resolve(settings.logs_dir))
     print(f"wrote {out}")
     return 0
 
