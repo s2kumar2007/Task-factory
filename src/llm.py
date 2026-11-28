@@ -1,8 +1,8 @@
 """The single place where LLM calls happen.
 
-Providers: mock (default, no keys needed), gemini, groq, deepseek.
-Provider and model come from config/settings.yaml or LLM_PROVIDER / LLM_MODEL.
-API keys come only from the environment: GEMINI_API_KEY, GROQ_API_KEY, DEEPSEEK_API_KEY.
+Providers: mock (default, no keys needed), gemini, groq, deepseek, nvidia.
+Provider and model come from config/settings.yaml, LLM_PROVIDER / LLM_MODEL, or "provider:model" specs.
+API keys come only from the environment: GEMINI_API_KEY, GROQ_API_KEY, DEEPSEEK_API_KEY, NVIDIA_API_KEY.
 """
 from __future__ import annotations
 
@@ -30,6 +30,11 @@ OPENAI_STYLE_URLS = {
     "deepseek": "https://api.deepseek.com/chat/completions",
     "nvidia": "https://integrate.api.nvidia.com/v1/chat/completions",
 }
+OPENAI_MODEL_URLS = {
+    "groq": "https://api.groq.com/openai/v1/models",
+    "deepseek": "https://api.deepseek.com/models",
+    "nvidia": "https://integrate.api.nvidia.com/v1/models",
+}
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 
@@ -52,6 +57,32 @@ def _post_json(url: str, headers: Dict[str, str], payload: Dict[str, Any], timeo
         except urllib.error.URLError as exc:
             raise LLMError(f"network error calling {url.split('?')[0]}: {exc.reason}") from exc
     raise LLMError("unreachable")
+
+
+def _get_json(url: str, headers: Dict[str, str], timeout: int = 30) -> Dict[str, Any]:
+    """GET JSON from an endpoint."""
+    request = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode())
+    except urllib.error.HTTPError as exc:
+        raise LLMError(f"HTTP {exc.code} from {url.split('?')[0]}") from exc
+    except urllib.error.URLError as exc:
+        raise LLMError(f"network error calling {url.split('?')[0]}: {exc.reason}") from exc
+
+
+def list_provider_models(provider: str) -> List[str]:
+    """Query OpenAI-compatible /v1/models for `provider` when an API key is present."""
+    name = provider.lower()
+    if name not in OPENAI_MODEL_URLS:
+        raise LLMError(f"model listing is supported for OpenAI-compatible providers ({', '.join(sorted(OPENAI_MODEL_URLS))}); got '{provider}'")
+    env_name = f"{name.upper()}_API_KEY"
+    key = os.environ.get(env_name)
+    if not key:
+        raise LLMError(f"missing API key: set the {env_name} environment variable")
+    data = _get_json(OPENAI_MODEL_URLS[name], {"Authorization": f"Bearer {key}"})
+    items = data.get("data") or []
+    return sorted(str(item["id"]) for item in items if isinstance(item, dict) and "id" in item)
 
 
 class MockProvider:
@@ -137,7 +168,15 @@ class HTTPProvider:
                 "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             }
-            reply = _post_json(OPENAI_STYLE_URLS[self.name], {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}, payload)
+            headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+            try:
+                reply = _post_json(OPENAI_STYLE_URLS[self.name], headers, payload)
+            except LLMError as exc:
+                if "HTTP 400" in str(exc) or "HTTP 422" in str(exc):
+                    fallback_payload = {k: v for k, v in payload.items() if k != "response_format"}
+                    reply = _post_json(OPENAI_STYLE_URLS[self.name], headers, fallback_payload)
+                else:
+                    raise
             try:
                 text = reply["choices"][0]["message"]["content"]
             except (KeyError, IndexError, TypeError) as exc:

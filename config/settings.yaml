@@ -1,5 +1,5 @@
 # coding-task-factory settings. Environment variables override the llm section:
-#   LLM_PROVIDER (mock|gemini|groq|deepseek), LLM_MODEL, GEMINI_API_KEY, GROQ_API_KEY, DEEPSEEK_API_KEY
+#   LLM_PROVIDER (mock|gemini|groq|deepseek|nvidia), LLM_MODEL, GEMINI_API_KEY, GROQ_API_KEY, DEEPSEEK_API_KEY, NVIDIA_API_KEY
 repo: repos/sample-shop-api
 tasks_dir: tasks
 results_dir: results

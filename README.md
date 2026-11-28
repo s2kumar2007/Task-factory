@@ -22,7 +22,7 @@ flowchart LR
     R[(repos/sample-shop-api)] --> AN[Analyzer<br/>AST index + baseline pytest]
     AN -->|usable modules| GA[Track A generator<br/>feature / edge-case bundle]
     AN -->|usable modules| GB[Track B generator<br/>AST bug injection + bug report]
-    LLM{{src/llm.py<br/>mock / Gemini / Groq / DeepSeek}} --> GA
+    LLM{{src/llm.py<br/>mock / Gemini / Groq / DeepSeek / NVIDIA}} --> GA
     LLM --> GB
     GA --> V
     GB --> V
@@ -108,12 +108,21 @@ pytest                                                      # project tests + th
 
 All calls go through `src/llm.py`. Provider and keys come from the environment (never from files in the repo):
 
+| Provider | Env API key | Example `--models` spec / default model |
+|---|---|---|
+| `mock` | *(none)* | `mock` (offline deterministic library) |
+| `gemini` | `GEMINI_API_KEY` | `gemini:gemini-2.0-flash` |
+| `groq` | `GROQ_API_KEY` | `groq:llama-3.3-70b-versatile` |
+| `deepseek` | `DEEPSEEK_API_KEY` | `deepseek:deepseek-chat` |
+| `nvidia` | `NVIDIA_API_KEY` | `nvidia:meta/llama-3.3-70b-instruct` |
+
 ```bash
-export LLM_PROVIDER=groq            # mock | gemini | groq | deepseek
-export GROQ_API_KEY=...             # GEMINI_API_KEY / DEEPSEEK_API_KEY for the others
-export LLM_MODEL=llama-3.3-70b-versatile   # optional
+export LLM_PROVIDER=groq                   # mock | gemini | groq | deepseek | nvidia
+export GROQ_API_KEY=...                    # or GEMINI_API_KEY / DEEPSEEK_API_KEY / NVIDIA_API_KEY
+export LLM_MODEL=llama-3.3-70b-versatile   # optional (overrides default model)
+python main.py list-models --provider nvidia
 python main.py generate --track both --n 10 --seed 42
-python main.py eval --models groq:llama-3.3-70b-versatile,gemini:gemini-2.0-flash
+python main.py eval --models groq:llama-3.3-70b-versatile,nvidia:meta/llama-3.3-70b-instruct
 ```
 
 The real-provider code paths are covered by unit tests with a fake HTTP transport; they could not be run against the live APIs in the environment this was built in.

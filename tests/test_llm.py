@@ -125,3 +125,34 @@ def test_real_providers_never_import_mock_library(monkeypatch, tmp_path):
         assert client.complete_json("generate_a", "s", "u") == {"ok": True}
         assert client.supported_slots("A") is None
         assert "src.mock_library" not in sys.modules
+
+
+def test_openai_style_retries_without_response_format_on_400(monkeypatch, tmp_path):
+    monkeypatch.setenv("NVIDIA_API_KEY", "nv-key")
+    seen_payloads = []
+
+    def fake_post(url, headers, payload, timeout=90):
+        seen_payloads.append(payload)
+        if "response_format" in payload:
+            raise LLMError("HTTP 400 from https://integrate.api.nvidia.com/v1/chat/completions")
+        return {"choices": [{"message": {"content": 'Here is JSON:\n```json\n{"ok": true}\n```'}}]}
+
+    monkeypatch.setattr(llm, "_post_json", fake_post)
+    client = LLMClient("nvidia", cache=False, cache_dir=tmp_path / "c")
+    assert client.complete_json("generate_a", "s", "u") == {"ok": True}
+    assert len(seen_payloads) == 2
+    assert "response_format" in seen_payloads[0]
+    assert "response_format" not in seen_payloads[1]
+
+
+def test_list_models_cli_with_and_without_key(monkeypatch, capsys):
+    import main as cli
+
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    assert cli.main(["list-models", "--provider", "nvidia"]) == 1
+    assert "NVIDIA_API_KEY" in capsys.readouterr().out
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "nv-key")
+    monkeypatch.setattr(llm, "_get_json", lambda url, headers, timeout=30: {"data": [{"id": "b"}, {"id": "a"}]})
+    assert cli.main(["list-models", "--provider", "nvidia"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["a", "b"]
