@@ -1,0 +1,12 @@
+task_id = "a-pricing-behavior-change-s42"
+repo = "sample-shop-api"
+base_commit = "e7bd791d6d7c43ce54ea471bdedc3df011afe32f"
+track = "A"
+category = "behavior-change"
+difficulty = "medium"
+target_files = ["shop/pricing.py"]
+seed = 42
+
+[created_with]
+provider = "mock"
+model = "mock"

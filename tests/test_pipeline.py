@@ -115,7 +115,9 @@ def test_bank_rejects_same_files_and_category_and_similar_prompts(index, tmp_pat
     similar = replace(clone, category="other-category")
     assert "TF-IDF" in bank.check_duplicate(similar)
     assert bank.check_duplicate(replace(cands[1], task_id="x")) is None   # a different task is accepted
-    assert set(p.name for p in (tmp_path / cands[0].task_id).iterdir()) == {"prompt.md", "solution.patch", "test_task.py", "metadata.json"}
+    assert set(p.name for p in (tmp_path / cands[0].task_id).iterdir()) == {
+        "prompt.md", "instruction.md", "solution.patch", "test_task.py", "metadata.json", "task.toml",
+    }
 
 
 def test_run_generation_saves_valid_tasks_and_reports_funnel(tmp_path):

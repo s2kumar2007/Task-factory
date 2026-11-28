@@ -12,7 +12,7 @@
     "gate_2_patch_pass": true,
     "gate_3_regression_pass": true,
     "repair_attempts_used": 1,
-    "execution_time_sec": 3.24,
+    "execution_time_sec": 25.39,
     "mutation_score": 1.0,
     "flaky_runs_identical": true,
     "interface_check_passed": true

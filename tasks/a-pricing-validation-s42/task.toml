@@ -1,0 +1,12 @@
+task_id = "a-pricing-validation-s42"
+repo = "sample-shop-api"
+base_commit = "e7bd791d6d7c43ce54ea471bdedc3df011afe32f"
+track = "A"
+category = "validation"
+difficulty = "easy"
+target_files = ["shop/pricing.py"]
+seed = 42
+
+[created_with]
+provider = "mock"
+model = "mock"

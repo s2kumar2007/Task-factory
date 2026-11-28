@@ -1,0 +1,12 @@
+task_id = "a-orders-cross-module-feature-s42"
+repo = "sample-shop-api"
+base_commit = "e7bd791d6d7c43ce54ea471bdedc3df011afe32f"
+track = "A"
+category = "cross-module-feature"
+difficulty = "hard"
+target_files = ["shop/models.py", "shop/users.py", "shop/orders.py"]
+seed = 42
+
+[created_with]
+provider = "mock"
+model = "mock"
