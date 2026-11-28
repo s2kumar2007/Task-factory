@@ -2,10 +2,18 @@
 
 **Innodata AI Hackathon, Challenge 01: Coding Task Factory.**
 A reusable pipeline that turns an existing Python codebase into realistic, *validated* coding tasks.
-Every task is a folder with `prompt.md` (requirements), `solution.patch` (reference solution) and `test_task.py` (automated tests),
+Every task is a folder with `prompt.md` / `instruction.md` (requirements), `solution.patch` (reference solution), `test_task.py` (automated tests), `metadata.json`, and `task.toml` (SWE-bench-style metadata),
 and every saved task has passed three hard validation gates plus flakiness, mutation and interface checks.
 The project also benchmarks models on the tasks (Pass@1) and produces a static HTML report as evidence that the tasks are
-**different** (diversity table), **reliable** (gates, flakiness, mutation score) and **repeatable** (seeded; two runs give identical output).
+**different** (diversity table), **reliable** (gates, flakiness, mutation score, failure analysis) and **repeatable** (seeded; two runs give identical output).
+
+## How a judge can verify in 3 commands
+
+```bash
+pytest -q                                     # full test suite (project + sample repo)
+python main.py analyze --repo repos/text-utils # proves repo-agnostic analysis on a src/-layout repo
+python main.py run-all --seed 42              # end-to-end mock run -> tasks/, results/report.html
+```
 
 ## Architecture
 
@@ -48,7 +56,8 @@ flowchart LR
 | `src/report.py` | PNG charts and `results/report.html` |
 | `src/llm.py`, `src/mock_library.py` | The single LLM wrapper, and the offline mock provider's canned answers |
 | `src/schemas.py` | Pydantic models (strict validation of all LLM JSON) and settings |
-| `repos/sample-shop-api/` | The source codebase: a small shop (cart, pricing, inventory, orders, users), 36 passing tests |
+| `repos/sample-shop-api/` | Sample source codebase: a small shop (cart, pricing, inventory, orders, users), 36 passing tests |
+| `repos/text-utils/` | Second fixture repo (`src/` layout, `text_utils` package, 22 passing tests) proving repo-agnostic operation |
 
 ## Install
 
@@ -79,14 +88,21 @@ It takes about two minutes on one CPU.
 ### Commands
 
 ```bash
-python main.py analyze  --repo repos/sample-shop-api        # index + baseline tests
-python main.py generate --track A|B|both --n 10 --seed 42   # generate, validate, repair, save to tasks/
-python main.py validate --task tasks/<task_id>              # re-run all gates and checks on a saved task
-python main.py eval     --models mock-weak,mock-strong      # Pass@1 -> results/eval.json
-python main.py report                                       # charts + results/report.html
-python main.py run-all  --seed 42                           # everything above in one go
+python main.py analyze  --repo repos/sample-shop-api        # index + baseline tests (--repo overrides settings.yaml)
+python main.py generate --track A|B|both --n 10 --seed 42   # generate, validate, repair, save to tasks/ (--repo, --no-cache)
+python main.py validate --task tasks/<task_id>              # re-run all gates and checks on a saved task (--repo)
+python main.py eval     --models mock-weak,mock-strong      # Pass@1 -> results/eval.json (--repo, --no-cache)
+python main.py report                                       # charts + results/report.html (incl. failure analysis)
+python main.py run-all  --seed 42                           # everything above in one go (--repo, --n, --no-cache)
 pytest                                                      # project tests + the sample repo's own tests
 ```
+
+### Real-LLM readiness & repo-agnostic features
+
+* **Full-file fallback (Track A):** LLMs are instructed to prefer `solution_files` (`{"<path>": "<complete new file>"}`) over raw unified diffs (`solution_patch`), and `src/generator.py` builds clean unified diffs via `make_diff` (rejecting paths outside the repo or inside `tests/`). Both `solution_files` and `solution_patch` are accepted.
+* **Import-aware prompt context:** Track A prompts include directly imported repo modules and related existing test names, capped at `generation.max_prompt_chars` (default `24000`) while always keeping the target file in full.
+* **Disk response cache:** `HTTPProvider` caches replies in `.cache/llm/` keyed by SHA-256 of `(provider, model, system, user, temperature)` (no API keys or headers are stored). Controlled by `llm.cache: true` in `config/settings.yaml`, `LLM_CACHE=0`, or `--no-cache`.
+* **Repo-agnostic analyzer & CLI:** Supports `src/` and flat layouts, `tests/` or `test/` directories, and `--repo` on `analyze`, `generate`, `validate`, `eval`, and `run-all`. Difficulty estimation uses the repo's discovered top-level `packages`.
 
 ### Using a real LLM
 
@@ -121,6 +137,8 @@ tasks/<task_id>/
 
 `metadata.json` holds `task_id, repo, track, difficulty, category, target_files` and
 `validation {gate_1_base_fail, gate_2_patch_pass, gate_3_regression_pass, repair_attempts_used, execution_time_sec, mutation_score, flaky_runs_identical, interface_check_passed}`.
+`task.toml` holds SWE-bench-style metadata (`task_id`, `repo`, `base_commit`, `track`, `category`, `difficulty`, `target_files`, `seed`, and `[created_with]`).
+`instruction.md` mirrors `prompt.md` (`validate` still supports older folders with `prompt.md` only).
 
 ## How validation works
 
