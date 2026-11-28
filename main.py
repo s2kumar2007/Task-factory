@@ -142,6 +142,90 @@ def cmd_list_models(args, settings: Settings) -> int:
     return 0
 
 
+def cmd_demo(args, settings: Settings) -> int:
+    import subprocess
+    import time
+    import uuid
+    from src.analyzer import detect_test_dir
+    from src.bank import TaskBank
+    from src.report import funnel_counts, load_generation
+    from src.sandbox import run_pytest
+    from src.validators import is_assertion_failure, load_task_dir
+
+    t0 = time.monotonic()
+    tasks_dir = resolve(settings.tasks_dir)
+    bank = TaskBank(tasks_dir)
+    dirs = bank.task_dirs()
+    if not dirs:
+        print(f"no saved tasks in {tasks_dir}; run `python main.py run-all --seed 42` first")
+        return 1
+    task_dir = (tasks_dir / args.task) if args.task else dirs[0]
+    if not task_dir.exists():
+        print(f"task not found: {task_dir}")
+        return 1
+
+    task = load_task_dir(task_dir)
+    repo = resolve(settings.repo)
+    box = make_sandbox(settings)
+    test_dir = detect_test_dir(repo)
+
+    print("=" * 64)
+    print(f"LIVE DEMO: {task.task_id}  (track {task.track})")
+    print("=" * 64)
+    files_list = sorted(p.name for p in task_dir.iterdir() if p.is_file())
+    print(f"Package files: {', '.join(files_list)}")
+    print("\n--- Instruction (preview) ---")
+    print("\n".join(task.prompt_md.splitlines()[:6]))
+    print("\n--- Patch headers ---")
+    for line in task.solution_patch.splitlines():
+        if line.startswith(("diff --git", "--- ", "+++ ", "@@ ")):
+            print(f"  {line}")
+    print("\n--- Test preview ---")
+    test_lines = [l for l in task.test_code.splitlines() if l.startswith("def test_")]
+    print("  " + ", ".join(test_lines[:5]))
+
+    print("\n--- Validation proof (base -> patch -> regression -> removed) ---")
+    with box.workspace(repo, task.setup_patch or None) as work:
+        (work / "test_task.py").write_text(task.test_code, encoding="utf-8", newline="\n")
+        g1 = run_pytest(box, work, ["test_task.py"])
+        kind = "assertion failure" if any(is_assertion_failure(i.message) for i in g1.issues) else "failure"
+        print(f"  1. Base repo (before patch):  {'FAIL' if not g1.all_passed else 'PASS'} ({g1.failed} failed, {kind})")
+
+        applied = box.apply_patch(work, task.solution_patch)
+        if not applied.ok:
+            print(f"  2. Apply reference patch:     FAIL ({applied.stderr.strip()})")
+            return 1
+        g2 = run_pytest(box, work, ["test_task.py"])
+        print(f"  2. Patched repo (Gate 2):     {'PASS' if g2.all_passed else 'FAIL'} ({g2.passed} passed)")
+
+        g3 = run_pytest(box, work, [test_dir] if test_dir and test_dir != "." else ())
+        print(f"  3. Existing suite (Gate 3):   {'PASS' if g3.all_passed else 'FAIL'} ({g3.passed} passed)")
+
+        rev_file = work.parent / f"rev-{uuid.uuid4().hex}.patch"
+        rev_file.write_text(task.solution_patch if task.solution_patch.endswith("\n") else task.solution_patch + "\n", encoding="utf-8", newline="\n")
+        rev = subprocess.run(["git", "apply", "-R", "--whitespace=nowarn", str(rev_file)], cwd=work, capture_output=True, text=True)
+        rev_file.unlink(missing_ok=True)
+        g_rev = run_pytest(box, work, ["test_task.py"])
+        print(f"  4. Patch removed (reverse):   {'FAIL' if rev.returncode == 0 and not g_rev.all_passed else 'UNEXPECTED'} ({g_rev.failed} failed)")
+
+    results_dir = resolve(settings.results_dir)
+    records = load_generation(results_dir)
+    if records:
+        counts = funnel_counts(records)
+        print("\n--- Funnel ---")
+        print("  " + " -> ".join(f"{k}: {v}" for k, v in counts.items()))
+    eval_path = results_dir / "eval.json"
+    if eval_path.exists():
+        ev = json.loads(eval_path.read_text(encoding="utf-8"))
+        print("\n--- Pass@1 ---")
+        for m, st in ev.get("models", {}).items():
+            print(f"  {m:<16} {st['pass_at_1']:.2f} ({st['passed']}/{st['n']})")
+    print(f"\nReport: {results_dir / 'report.html'}")
+    print(f"Demo finished in {time.monotonic() - t0:.1f}s")
+    ok = (not g1.all_passed) and g2.all_passed and g3.all_passed and (not g_rev.all_passed)
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="main.py", description="Coding task factory")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -169,6 +253,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("check-hardcoding", help="verify src/ has no repo-specific strings outside mock_library.py")
     p = sub.add_parser("list-models", help="list available models from an OpenAI-compatible provider")
     p.add_argument("--provider", required=True, help="provider name (groq, deepseek, nvidia)")
+    p = sub.add_parser("demo", help="fast live validation demo on one saved task")
+    p.add_argument("--task", default=None, help="task id in tasks/ (default: first saved task)")
+    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
     return parser
 
 
@@ -178,6 +265,7 @@ COMMANDS = {
     "report": cmd_report, "run-all": cmd_run_all,
     "check-hardcoding": cmd_check_hardcoding,
     "list-models": cmd_list_models,
+    "demo": cmd_demo,
 }
 
 
@@ -188,7 +276,7 @@ def main(argv=None) -> int:
         settings.repo = args.repo
     if getattr(args, "no_cache", False):
         settings.llm.cache = False
-    if args.command not in ("report", "check-hardcoding", "list-models") and not settings.repo:
+    if args.command not in ("report", "check-hardcoding", "list-models", "demo") and not settings.repo:
         print("error: no --repo specified and settings.yaml has no repo", file=sys.stderr)
         return 2
     return COMMANDS[args.command](args, settings)
