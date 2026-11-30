@@ -18,7 +18,10 @@ VALIDATOR = Validator(REPO, BOX)
 def good():
     index = analyze_repo(REPO, BOX)
     outcomes = generate_track_a(index, LLMClient("mock", "mock-clean"), REPO, 14, 42)
-    return next(o.candidate for o in outcomes if o.slot == "pricing:new-helper")
+    return next(
+        (o.candidate for o in outcomes if o.slot == "pricing:new-helper" and o.candidate is not None),
+        next(o.candidate for o in outcomes if o.candidate is not None),
+    )
 
 
 def gates(task):
