@@ -1,0 +1,22 @@
+{
+  "task_id": "a-orders-cross-module-feature-s42",
+  "repo": "sample-shop-api",
+  "track": "A",
+  "difficulty": "hard",
+  "category": "cross-module-feature",
+  "target_files": [
+    "shop/models.py",
+    "shop/users.py",
+    "shop/orders.py"
+  ],
+  "validation": {
+    "gate_1_base_fail": true,
+    "gate_2_patch_pass": true,
+    "gate_3_regression_pass": true,
+    "repair_attempts_used": 0,
+    "execution_time_sec": 31.42,
+    "mutation_score": 0.778,
+    "flaky_runs_identical": true,
+    "interface_check_passed": true
+  }
+}

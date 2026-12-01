@@ -1,0 +1,20 @@
+{
+  "task_id": "a-cart-new-helper-s42",
+  "repo": "sample-shop-api",
+  "track": "A",
+  "difficulty": "medium",
+  "category": "new-helper",
+  "target_files": [
+    "shop/cart.py"
+  ],
+  "validation": {
+    "gate_1_base_fail": true,
+    "gate_2_patch_pass": true,
+    "gate_3_regression_pass": true,
+    "repair_attempts_used": 0,
+    "execution_time_sec": 13.98,
+    "mutation_score": null,
+    "flaky_runs_identical": true,
+    "interface_check_passed": true
+  }
+}

@@ -1,0 +1,12 @@
+diff --git a/shop/cart.py b/shop/cart.py
+--- a/shop/cart.py
++++ b/shop/cart.py
+@@ -56,7 +56,7 @@
+         lines = []
+         for sku, quantity in sorted(self._items.items()):
+             product = catalog.get(sku)
+-            if False:
++            if product is None:
+                 raise ShopError(f"unknown product: {sku}")
+             lines.append((product.price_cents, quantity))
+         return lines

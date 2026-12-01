@@ -1,0 +1,14 @@
+diff --git a/shop/pricing.py b/shop/pricing.py
+--- a/shop/pricing.py
++++ b/shop/pricing.py
+@@ -48,6 +48,10 @@
+ 
+ def calculate_tax(amount_cents: int, rate_percent: int = TAX_RATE_PERCENT) -> int:
+     """Tax in cents, rounded half up."""
++    if amount_cents < 0:
++        raise ValueError("amount_cents must not be negative")
++    if rate_percent < 0 or rate_percent > 100:
++        raise ValueError("rate_percent must be between 0 and 100")
+     return (amount_cents * rate_percent + 50) // 100
+ 
+ 

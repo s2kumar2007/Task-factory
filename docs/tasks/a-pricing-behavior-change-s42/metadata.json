@@ -1,0 +1,20 @@
+{
+  "task_id": "a-pricing-behavior-change-s42",
+  "repo": "sample-shop-api",
+  "track": "A",
+  "difficulty": "medium",
+  "category": "behavior-change",
+  "target_files": [
+    "shop/pricing.py"
+  ],
+  "validation": {
+    "gate_1_base_fail": true,
+    "gate_2_patch_pass": true,
+    "gate_3_regression_pass": true,
+    "repair_attempts_used": 0,
+    "execution_time_sec": 37.44,
+    "mutation_score": 1.0,
+    "flaky_runs_identical": true,
+    "interface_check_passed": true
+  }
+}

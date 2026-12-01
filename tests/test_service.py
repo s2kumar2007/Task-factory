@@ -63,3 +63,11 @@ def test_cancel_job(tmp_path):
     while service.get_job(jid)["status"] == "running" and time.monotonic() < deadline:
         time.sleep(0.5)
     assert service.get_job(jid)["status"] == "cancelled"
+
+
+def test_publish_static_report(tmp_path):
+    docs_dir = tmp_path / "docs"
+    idx = service.publish_static_report(docs_dir=docs_dir)
+    assert idx.exists() and (docs_dir / ".nojekyll").exists() and (docs_dir / "results.json").exists()
+    assert any((docs_dir / "tasks").iterdir())
+    assert not (docs_dir / "logs").exists() and not (docs_dir / "workspace").exists()

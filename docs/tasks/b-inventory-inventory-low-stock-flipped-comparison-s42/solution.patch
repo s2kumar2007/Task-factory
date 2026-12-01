@@ -1,0 +1,12 @@
+diff --git a/shop/inventory.py b/shop/inventory.py
+--- a/shop/inventory.py
++++ b/shop/inventory.py
+@@ -34,7 +34,7 @@
+ 
+     def low_stock(self, threshold: int = 5) -> List[str]:
+         """SKUs with stock at or below the threshold, sorted by SKU."""
+-        return sorted(sku for sku, qty in self._stock.items() if qty > threshold)
++        return sorted(sku for sku, qty in self._stock.items() if qty <= threshold)
+ 
+     def total_units(self) -> int:
+         """Total number of units across all SKUs."""

@@ -1,0 +1,14 @@
+diff --git a/shop/inventory.py b/shop/inventory.py
+--- a/shop/inventory.py
++++ b/shop/inventory.py
+@@ -21,7 +21,9 @@
+         return self._stock.get(sku, 0)
+ 
+     def is_available(self, sku: str, quantity: int) -> bool:
+-        """True if at least `quantity` units are in stock."""
++        """True if at least `quantity` units are in stock. Non-positive quantities are never available."""
++        if quantity <= 0:
++            return False
+         return self.get_stock(sku) >= quantity
+ 
+     def remove_stock(self, sku: str, quantity: int) -> None:

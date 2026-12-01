@@ -192,7 +192,7 @@ def cmd_demo(args, settings: Settings) -> int:
 
     print("\n--- Validation proof (base -> patch -> regression -> removed) ---")
     for step in res["steps"]:
-        print(f"  {step['name']:<30} {step['label']} ({step['detail']})")
+        print(f"  {step['name'] + ':':<29} {step['label']} ({step['detail']})")
 
     results_dir = resolve(settings.results_dir)
     records = load_generation(results_dir)
@@ -224,6 +224,21 @@ def cmd_export_tasks(args, settings: Settings) -> int:
         package_layout=settings.package_layout,
     )
     print(f"exported {out_jsonl}")
+    return 0
+
+
+def cmd_ui(args, settings: Settings) -> int:
+    import subprocess
+
+    app_path = ROOT / "dashboard" / "app.py"
+    return subprocess.call([sys.executable, "-m", "streamlit", "run", str(app_path)])
+
+
+def cmd_publish_report(args, settings: Settings) -> int:
+    from src.service import publish_static_report
+
+    out = publish_static_report(settings=settings)
+    print(f"published static report to {out}")
     return 0
 
 
@@ -272,6 +287,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default="exported", help="output directory")
     p.add_argument("--repo", default=None, help="target repository path or Git URL (overrides settings.yaml)")
     p.add_argument("--ref", default=None, help="git branch, tag, or commit SHA")
+    sub.add_parser("ui", help="launch the Streamlit web interface")
+    sub.add_parser("publish-report", help="publish static report and task pages to docs/")
     return parser
 
 
@@ -284,6 +301,8 @@ COMMANDS = {
     "list-models": cmd_list_models,
     "demo": cmd_demo,
     "export-tasks": cmd_export_tasks,
+    "ui": cmd_ui,
+    "publish-report": cmd_publish_report,
 }
 
 
@@ -294,7 +313,7 @@ def main(argv=None) -> int:
         settings.repo = args.repo
     if getattr(args, "no_cache", False):
         settings.llm.cache = False
-    if args.command not in ("report", "check-hardcoding", "list-models", "demo") and not settings.repo:
+    if args.command not in ("report", "check-hardcoding", "list-models", "demo", "ui", "publish-report") and not settings.repo:
         print("error: no --repo specified and settings.yaml has no repo", file=sys.stderr)
         return 2
     return COMMANDS[args.command](args, settings)

@@ -1,0 +1,911 @@
+{
+  "eval": {
+    "models": {
+      "mock-medium": {
+        "by_difficulty": {
+          "easy": {
+            "n": 11,
+            "pass_at_1": 0.909,
+            "passed": 10
+          },
+          "hard": {
+            "n": 3,
+            "pass_at_1": 1.0,
+            "passed": 3
+          },
+          "medium": {
+            "n": 4,
+            "pass_at_1": 0.5,
+            "passed": 2
+          }
+        },
+        "by_track": {
+          "A": {
+            "n": 9,
+            "pass_at_1": 0.778,
+            "passed": 7
+          },
+          "B": {
+            "n": 9,
+            "pass_at_1": 0.889,
+            "passed": 8
+          }
+        },
+        "failure_types": {
+          "hidden_test_failure": 2,
+          "patch_apply_error": 1
+        },
+        "n": 18,
+        "pass_at_1": 0.833,
+        "passed": 15
+      },
+      "mock-strong": {
+        "by_difficulty": {
+          "easy": {
+            "n": 11,
+            "pass_at_1": 1.0,
+            "passed": 11
+          },
+          "hard": {
+            "n": 3,
+            "pass_at_1": 0.667,
+            "passed": 2
+          },
+          "medium": {
+            "n": 4,
+            "pass_at_1": 1.0,
+            "passed": 4
+          }
+        },
+        "by_track": {
+          "A": {
+            "n": 9,
+            "pass_at_1": 1.0,
+            "passed": 9
+          },
+          "B": {
+            "n": 9,
+            "pass_at_1": 0.889,
+            "passed": 8
+          }
+        },
+        "failure_types": {
+          "patch_apply_error": 1
+        },
+        "n": 18,
+        "pass_at_1": 0.944,
+        "passed": 17
+      },
+      "mock-weak": {
+        "by_difficulty": {
+          "easy": {
+            "n": 11,
+            "pass_at_1": 0.545,
+            "passed": 6
+          },
+          "hard": {
+            "n": 3,
+            "pass_at_1": 0.0,
+            "passed": 0
+          },
+          "medium": {
+            "n": 4,
+            "pass_at_1": 0.5,
+            "passed": 2
+          }
+        },
+        "by_track": {
+          "A": {
+            "n": 9,
+            "pass_at_1": 0.333,
+            "passed": 3
+          },
+          "B": {
+            "n": 9,
+            "pass_at_1": 0.556,
+            "passed": 5
+          }
+        },
+        "failure_types": {
+          "empty_patch": 3,
+          "hidden_test_failure": 2,
+          "patch_apply_error": 5
+        },
+        "n": 18,
+        "pass_at_1": 0.444,
+        "passed": 8
+      }
+    },
+    "n_tasks": 18,
+    "records": [
+      {
+        "difficulty": "medium",
+        "failure_type": "empty_patch",
+        "model": "mock-weak",
+        "passed": false,
+        "task_id": "a-cart-new-helper-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": "empty_patch",
+        "model": "mock-weak",
+        "passed": false,
+        "task_id": "a-inventory-edge-case-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "hard",
+        "failure_type": "patch_apply_error",
+        "model": "mock-weak",
+        "passed": false,
+        "task_id": "a-orders-cross-module-feature-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "hard",
+        "failure_type": "patch_apply_error",
+        "model": "mock-weak",
+        "passed": false,
+        "task_id": "a-orders-new-helper-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "medium",
+        "failure_type": "empty_patch",
+        "model": "mock-weak",
+        "passed": false,
+        "task_id": "a-pricing-behavior-change-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "medium",
+        "failure_type": null,
+        "model": "mock-weak",
+        "passed": true,
+        "task_id": "a-pricing-edge-case-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-weak",
+        "passed": true,
+        "task_id": "a-pricing-validation-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "medium",
+        "failure_type": null,
+        "model": "mock-weak",
+        "passed": true,
+        "task_id": "a-users-new-helper-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": "hidden_test_failure",
+        "model": "mock-weak",
+        "passed": false,
+        "task_id": "a-users-validation-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-weak",
+        "passed": true,
+        "task_id": "b-cart-cart-add-flipped-comparison-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": "patch_apply_error",
+        "model": "mock-weak",
+        "passed": false,
+        "task_id": "b-cart-cart-line-prices-removed-none-check-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-weak",
+        "passed": true,
+        "task_id": "b-inventory-inventory-add-stock-wrong-constant-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-weak",
+        "passed": true,
+        "task_id": "b-inventory-inventory-low-stock-flipped-comparison-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "hard",
+        "failure_type": "patch_apply_error",
+        "model": "mock-weak",
+        "passed": false,
+        "task_id": "b-orders-orderservice-cancel-order-flipped-comparison-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": "patch_apply_error",
+        "model": "mock-weak",
+        "passed": false,
+        "task_id": "b-pricing-apply-coupon-wrong-constant-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-weak",
+        "passed": true,
+        "task_id": "b-pricing-bulk-discount-percent-flipped-comparison-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-weak",
+        "passed": true,
+        "task_id": "b-users-loyalty-tier-off-by-one-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": "hidden_test_failure",
+        "model": "mock-weak",
+        "passed": false,
+        "task_id": "b-users-userregistry-register-wrong-constant-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "medium",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "a-cart-new-helper-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "a-inventory-edge-case-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "hard",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "a-orders-cross-module-feature-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "hard",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "a-orders-new-helper-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "medium",
+        "failure_type": "hidden_test_failure",
+        "model": "mock-medium",
+        "passed": false,
+        "task_id": "a-pricing-behavior-change-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "medium",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "a-pricing-edge-case-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "a-pricing-validation-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "medium",
+        "failure_type": "hidden_test_failure",
+        "model": "mock-medium",
+        "passed": false,
+        "task_id": "a-users-new-helper-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "a-users-validation-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "b-cart-cart-add-flipped-comparison-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": "patch_apply_error",
+        "model": "mock-medium",
+        "passed": false,
+        "task_id": "b-cart-cart-line-prices-removed-none-check-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "b-inventory-inventory-add-stock-wrong-constant-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "b-inventory-inventory-low-stock-flipped-comparison-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "hard",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "b-orders-orderservice-cancel-order-flipped-comparison-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "b-pricing-apply-coupon-wrong-constant-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "b-pricing-bulk-discount-percent-flipped-comparison-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "b-users-loyalty-tier-off-by-one-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-medium",
+        "passed": true,
+        "task_id": "b-users-userregistry-register-wrong-constant-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "medium",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "a-cart-new-helper-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "a-inventory-edge-case-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "hard",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "a-orders-cross-module-feature-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "hard",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "a-orders-new-helper-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "medium",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "a-pricing-behavior-change-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "medium",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "a-pricing-edge-case-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "a-pricing-validation-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "medium",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "a-users-new-helper-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "a-users-validation-s42",
+        "track": "A"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "b-cart-cart-add-flipped-comparison-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "b-cart-cart-line-prices-removed-none-check-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "b-inventory-inventory-add-stock-wrong-constant-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "b-inventory-inventory-low-stock-flipped-comparison-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "hard",
+        "failure_type": "patch_apply_error",
+        "model": "mock-strong",
+        "passed": false,
+        "task_id": "b-orders-orderservice-cancel-order-flipped-comparison-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "b-pricing-apply-coupon-wrong-constant-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "b-pricing-bulk-discount-percent-flipped-comparison-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "b-users-loyalty-tier-off-by-one-s42",
+        "track": "B"
+      },
+      {
+        "difficulty": "easy",
+        "failure_type": null,
+        "model": "mock-strong",
+        "passed": true,
+        "task_id": "b-users-userregistry-register-wrong-constant-s42",
+        "track": "B"
+      }
+    ],
+    "seed": 42
+  },
+  "funnel": {
+    "flaky_mutation": 19,
+    "gate1": 19,
+    "gate2": 19,
+    "gate3": 19,
+    "generated": 20,
+    "saved": 18
+  },
+  "run_summary": null,
+  "tasks": [
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "new-helper",
+      "difficulty": "medium",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": null,
+      "provider": "unknown",
+      "repair_attempts": 0,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/cart.py"
+      ],
+      "task_id": "a-cart-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "edge-case",
+      "difficulty": "easy",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 1.0,
+      "provider": "unknown",
+      "repair_attempts": 0,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/inventory.py"
+      ],
+      "task_id": "a-inventory-edge-case-s42",
+      "track": "A"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "cross-module-feature",
+      "difficulty": "hard",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 0.778,
+      "provider": "unknown",
+      "repair_attempts": 0,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/models.py",
+        "shop/users.py",
+        "shop/orders.py"
+      ],
+      "task_id": "a-orders-cross-module-feature-s42",
+      "track": "A"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "new-helper",
+      "difficulty": "hard",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 1.0,
+      "provider": "unknown",
+      "repair_attempts": 0,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/orders.py"
+      ],
+      "task_id": "a-orders-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "behavior-change",
+      "difficulty": "medium",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 1.0,
+      "provider": "unknown",
+      "repair_attempts": 0,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/pricing.py"
+      ],
+      "task_id": "a-pricing-behavior-change-s42",
+      "track": "A"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "edge-case",
+      "difficulty": "medium",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 0.8,
+      "provider": "unknown",
+      "repair_attempts": 0,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/pricing.py"
+      ],
+      "task_id": "a-pricing-edge-case-s42",
+      "track": "A"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "validation",
+      "difficulty": "easy",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 0.9,
+      "provider": "unknown",
+      "repair_attempts": 0,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/pricing.py"
+      ],
+      "task_id": "a-pricing-validation-s42",
+      "track": "A"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "new-helper",
+      "difficulty": "medium",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 1.0,
+      "provider": "unknown",
+      "repair_attempts": 1,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/users.py"
+      ],
+      "task_id": "a-users-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "validation",
+      "difficulty": "easy",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 0.833,
+      "provider": "unknown",
+      "repair_attempts": 0,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/users.py"
+      ],
+      "task_id": "a-users-validation-s42",
+      "track": "A"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "bugfix:flipped-comparison",
+      "difficulty": "easy",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 1.0,
+      "provider": "unknown",
+      "repair_attempts": 1,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/cart.py"
+      ],
+      "task_id": "b-cart-cart-add-flipped-comparison-s42",
+      "track": "B"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "bugfix:removed-none-check",
+      "difficulty": "easy",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 1.0,
+      "provider": "unknown",
+      "repair_attempts": 0,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/cart.py"
+      ],
+      "task_id": "b-cart-cart-line-prices-removed-none-check-s42",
+      "track": "B"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "bugfix:wrong-constant",
+      "difficulty": "easy",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 1.0,
+      "provider": "unknown",
+      "repair_attempts": 1,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/inventory.py"
+      ],
+      "task_id": "b-inventory-inventory-add-stock-wrong-constant-s42",
+      "track": "B"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "bugfix:flipped-comparison",
+      "difficulty": "easy",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 1.0,
+      "provider": "unknown",
+      "repair_attempts": 0,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/inventory.py"
+      ],
+      "task_id": "b-inventory-inventory-low-stock-flipped-comparison-s42",
+      "track": "B"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "bugfix:flipped-comparison",
+      "difficulty": "hard",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 1.0,
+      "provider": "unknown",
+      "repair_attempts": 1,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/orders.py"
+      ],
+      "task_id": "b-orders-orderservice-cancel-order-flipped-comparison-s42",
+      "track": "B"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "bugfix:wrong-constant",
+      "difficulty": "easy",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 1.0,
+      "provider": "unknown",
+      "repair_attempts": 1,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/pricing.py"
+      ],
+      "task_id": "b-pricing-apply-coupon-wrong-constant-s42",
+      "track": "B"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "bugfix:flipped-comparison",
+      "difficulty": "easy",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 1.0,
+      "provider": "unknown",
+      "repair_attempts": 0,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/pricing.py"
+      ],
+      "task_id": "b-pricing-bulk-discount-percent-flipped-comparison-s42",
+      "track": "B"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "bugfix:off-by-one",
+      "difficulty": "easy",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 1.0,
+      "provider": "unknown",
+      "repair_attempts": 0,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/users.py"
+      ],
+      "task_id": "b-users-loyalty-tier-off-by-one-s42",
+      "track": "B"
+    },
+    {
+      "base_commit": "unknown",
+      "bug_origin": null,
+      "category": "bugfix:wrong-constant",
+      "difficulty": "easy",
+      "flaky_identical": true,
+      "gates_passed": true,
+      "measured_difficulty": "n/a",
+      "model": "unknown",
+      "mutation_score": 1.0,
+      "provider": "unknown",
+      "repair_attempts": 0,
+      "repo": "sample-shop-api",
+      "target_files": [
+        "shop/users.py"
+      ],
+      "task_id": "b-users-userregistry-register-wrong-constant-s42",
+      "track": "B"
+    }
+  ]
+}
