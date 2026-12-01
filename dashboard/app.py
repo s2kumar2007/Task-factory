@@ -32,7 +32,7 @@ def is_read_only() -> bool:
 def visible_tabs(read_only: bool) -> List[str]:
     if read_only:
         return ["Task Browser", "Report & Publish"]
-    return ["Setup & Repo", "Generate", "Task Browser", "Validation Proof", "Benchmark", "Report & Publish"]
+    return ["Setup & Repo", "Provider & API Key", "Generate", "Task Browser", "Validation Proof", "Benchmark", "Report & Publish"]
 
 
 def _zip_tasks_bytes(tasks_dir: Path) -> bytes:
@@ -62,7 +62,7 @@ def _render_sidebar(env: Dict[str, Any], read_only: bool) -> None:
 
 
 def _render_setup_tab(settings, env) -> None:
-    st.subheader("1. Repository & Provider Setup")
+    st.subheader("1. Repository & Generation Setup")
     col1, col2 = st.columns([3, 1])
     repo_spec = col1.text_input("GitHub URL or local repository path", value=st.session_state.get("repo_spec", settings.repo or "repos/sample-shop-api"))
     ref = col2.text_input("Git ref (optional)", value=st.session_state.get("repo_ref", ""))
@@ -80,22 +80,35 @@ def _render_setup_tab(settings, env) -> None:
             (st.success if c.passed else st.error)(f"{'PASS' if c.passed else 'FAIL'} — {c.name}: {c.detail}")
 
     st.divider()
-    c1, c2, c3 = st.columns(3)
-    providers = ["mock", "gemini", "groq", "deepseek", "nvidia"]
-    provider = c1.selectbox("Provider", providers, index=providers.index(st.session_state.get("provider", settings.llm.provider)) if st.session_state.get("provider", settings.llm.provider) in providers else 0)
-    default_model = DEFAULT_MODELS.get(provider, "mock")
-    model = c2.text_input("Model name", value=st.session_state.get("model", settings.llm.model or default_model))
-    api_key = c3.text_input("API key (session-only, never saved)", type="password", value=st.session_state.get("api_key", ""))
-    st.session_state.update(provider=provider, model=model, api_key=api_key)
-
-    if provider == "mock":
-        st.warning("Mock provider selected: generates offline canned tasks for testing. Results are labeled MOCK.")
-
     g1, g2, g3, g4 = st.columns(4)
     st.session_state["n_per_track"] = g1.number_input("Tasks per track", min_value=1, max_value=50, value=int(st.session_state.get("n_per_track", settings.generation.n_per_track)))
     st.session_state["track"] = g2.selectbox("Track", ["both", "A", "B"], index=0)
     st.session_state["track_b_mode"] = g3.selectbox("Track B mode", ["mixed", "ast", "llm"], index=0)
     st.session_state["seed"] = g4.number_input("Seed", min_value=0, max_value=999999, value=int(st.session_state.get("seed", settings.seed)))
+
+
+def _render_provider_tab(settings, env) -> None:
+    st.subheader("2. LLM Provider & API Key")
+    st.caption("Keys entered here stay ONLY in memory (`st.session_state`) for this session and are never saved to disk or logs.")
+    providers = ["mock", "gemini", "groq", "deepseek", "nvidia"]
+    current_prov = st.session_state.get("provider", settings.llm.provider)
+    idx = providers.index(current_prov) if current_prov in providers else 0
+    provider = st.selectbox("Provider", providers, index=idx, key="provider_select")
+    default_model = DEFAULT_MODELS.get(provider, "mock")
+    if st.session_state.get("_last_provider") != provider:
+        st.session_state["model"] = default_model if provider != settings.llm.provider else (settings.llm.model or default_model)
+        st.session_state["_last_provider"] = provider
+
+    model = st.text_input("Model name", value=st.session_state.get("model", default_model))
+    api_key = ""
+    if provider != "mock":
+        env_set = env["provider_keys"].get(provider, False)
+        if env_set:
+            st.success(f"`{provider.upper()}_API_KEY` is already set in the environment (entering a key below overrides it for this session).")
+        api_key = st.text_input(f"{provider.upper()} API key (session-only)", type="password", value=st.session_state.get("api_key", ""))
+    else:
+        st.warning("Mock provider selected: generates offline canned tasks for testing. Results are labeled MOCK.")
+    st.session_state.update(provider=provider, model=model, api_key=api_key)
 
 
 def _render_generate_tab(settings) -> None:
@@ -259,6 +272,9 @@ def render_app() -> None:
     if "Setup & Repo" in mapping:
         with mapping["Setup & Repo"]:
             _render_setup_tab(settings, env)
+    if "Provider & API Key" in mapping:
+        with mapping["Provider & API Key"]:
+            _render_provider_tab(settings, env)
     if "Generate" in mapping:
         with mapping["Generate"]:
             _render_generate_tab(settings)
