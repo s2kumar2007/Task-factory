@@ -1,0 +1,65 @@
+import time
+from pathlib import Path
+
+import pytest
+
+from src import service
+
+
+def test_environment_check_and_task_listing():
+    env = service.environment_check()
+    assert env["python_version"] and isinstance(env["git_available"], bool)
+    assert env["sandbox_mode"] in ("docker", "local")
+    assert env["disk_free_gb"] > 0
+
+    tasks = service.list_tasks()
+    assert len(tasks) >= 1
+    details = service.load_task_details(tasks[0]["task_id"])
+    assert details["instruction"] and details["test_code"] and details["solution_patch"]
+
+
+def test_background_job_lifecycle_and_single_job_guard(tmp_path):
+    jid = service.start_generation({
+        "repo": "repos/sample-shop-api",
+        "provider": "mock",
+        "track": "A",
+        "n": 1,
+        "seed": 42,
+        "api_key": "SUPER_SECRET_SHOULD_NOT_LOG",
+        "tasks_dir": str(tmp_path / "tasks"),
+        "results_dir": str(tmp_path / "results"),
+        "logs_dir": str(tmp_path / "logs"),
+    })
+    with pytest.raises(RuntimeError, match="already running"):
+        service.start_generation({"repo": "repos/sample-shop-api", "provider": "mock", "n": 1})
+
+    deadline = time.monotonic() + 120
+    job = service.get_job(jid)
+    while job["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.5)
+        job = service.get_job(jid)
+
+    assert job["status"] == "completed", job
+    assert job["progress"] == 1.0
+    assert job["result"]["funnel"]["saved"] >= 1
+    log_file = tmp_path / "logs" / "jobs" / f"{jid}.log"
+    assert log_file.exists()
+    assert "SUPER_SECRET_SHOULD_NOT_LOG" not in log_file.read_text(encoding="utf-8")
+
+
+def test_cancel_job(tmp_path):
+    jid = service.start_generation({
+        "repo": "repos/sample-shop-api",
+        "provider": "mock",
+        "track": "A",
+        "n": 2,
+        "seed": 42,
+        "tasks_dir": str(tmp_path / "tasks"),
+        "results_dir": str(tmp_path / "results"),
+        "logs_dir": str(tmp_path / "logs"),
+    })
+    assert service.cancel_job(jid) is True
+    deadline = time.monotonic() + 120
+    while service.get_job(jid)["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.5)
+    assert service.get_job(jid)["status"] == "cancelled"

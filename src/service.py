@@ -1,0 +1,374 @@
+"""Service layer shared by the CLI (main.py) and the Streamlit web UI (dashboard/app.py)."""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from src.analyzer import PreflightResult, detect_test_dir, run_preflight as _run_preflight
+from src.bank import TaskBank
+from src.evaluator import evaluate as _evaluate
+from src.llm import LLMClient
+from src.pipeline import FUNNEL_STAGES, funnel, run_generation
+from src.repo_source import resolve_repo
+from src.report import build_report as _build_report, funnel_counts, load_generation, update_run_summary
+from src.sandbox import Sandbox, docker_available, run_pytest
+from src.schemas import ROOT, Settings, load_settings
+from src.validators import is_assertion_failure, load_task_dir
+
+_JOB_LOCK = threading.Lock()
+_JOBS: Dict[str, Dict[str, Any]] = {}
+_CANCEL_EVENTS: Dict[str, threading.Event] = {}
+
+
+def _resolve_dir(path: str | Path) -> Path:
+    p = Path(path)
+    return p if p.is_absolute() else ROOT / p
+
+
+def environment_check(settings: Optional[Settings] = None) -> Dict[str, Any]:
+    """Return runtime environment status (Python, git, Docker, API keys, sandbox mode, disk)."""
+    cfg = settings or load_settings()
+    sb = Sandbox(mode=cfg.sandbox.mode, image=cfg.sandbox.image, timeout_sec=cfg.sandbox.timeout_sec, memory=cfg.sandbox.memory)
+    docker_ok = docker_available(cfg.sandbox.image)
+    disk = shutil.disk_usage(ROOT)
+    keys = {p: bool(os.environ.get(f"{p.upper()}_API_KEY")) for p in ("gemini", "groq", "deepseek", "nvidia")}
+    return {
+        "python_version": platform.python_version(),
+        "git_available": shutil.which("git") is not None,
+        "docker_available": docker_ok,
+        "docker_image": cfg.sandbox.image,
+        "sandbox_mode": sb.mode,
+        "provider_keys": keys,
+        "disk_free_gb": round(disk.free / (1024 ** 3), 2),
+    }
+
+
+def run_preflight(
+    spec: str,
+    ref: Optional[str] = None,
+    settings: Optional[Settings] = None,
+    install_deps: bool = True,
+) -> PreflightResult:
+    cfg = settings or load_settings()
+    return _run_preflight(spec, workspace_dir=ROOT / "workspace", ref=ref, settings=cfg, install_deps=install_deps)
+
+
+def list_tasks(tasks_dir: Optional[Path] = None, results_dir: Optional[Path] = None, settings: Optional[Settings] = None) -> List[Dict[str, Any]]:
+    cfg = settings or load_settings()
+    t_dir = tasks_dir or _resolve_dir(cfg.tasks_dir)
+    r_dir = results_dir or _resolve_dir(cfg.results_dir)
+    bank = TaskBank(t_dir, cfg.bank.similarity_threshold, layout=cfg.package_layout)
+    eval_path = r_dir / "eval.json"
+    measured = json.loads(eval_path.read_text(encoding="utf-8")).get("measured_difficulty", {}) if eval_path.exists() else {}
+    rows: List[Dict[str, Any]] = []
+    for d in bank.task_dirs():
+        meta = bank.load_metadata(d)
+        rows.append({
+            "task_id": meta.task_id,
+            "repo": meta.repo,
+            "base_commit": meta.base_commit,
+            "track": meta.track.value,
+            "category": meta.category,
+            "difficulty": meta.difficulty.value,
+            "measured_difficulty": measured.get(meta.task_id, "n/a"),
+            "target_files": meta.target_files,
+            "provider": meta.provider,
+            "model": meta.model,
+            "bug_origin": meta.bug_origin,
+            "mutation_score": meta.validation.mutation_score,
+            "gates_passed": bool(meta.validation.gate_1_base_fail and meta.validation.gate_2_patch_pass and meta.validation.gate_3_regression_pass),
+            "flaky_identical": meta.validation.flaky_runs_identical,
+            "repair_attempts": meta.validation.repair_attempts_used,
+        })
+    return rows
+
+
+def load_task_details(task_id: str, tasks_dir: Optional[Path] = None, settings: Optional[Settings] = None) -> Dict[str, Any]:
+    cfg = settings or load_settings()
+    t_dir = tasks_dir or _resolve_dir(cfg.tasks_dir)
+    task_dir = t_dir / task_id
+    if not task_dir.exists():
+        raise FileNotFoundError(f"task not found: {task_id}")
+    bank = TaskBank(t_dir, cfg.bank.similarity_threshold, layout=cfg.package_layout)
+    meta = bank.load_metadata(task_dir)
+    cand = load_task_dir(task_dir, layout=cfg.package_layout)
+    toml_path = task_dir / cfg.package_layout.metadata_toml_file
+    if not toml_path.exists():
+        toml_path = task_dir / "task.toml"
+    return {
+        "metadata": json.loads(meta.model_dump_json()),
+        "instruction": cand.prompt_md,
+        "test_code": cand.test_code,
+        "solution_patch": cand.solution_patch,
+        "bug_patch": cand.setup_patch,
+        "task_toml": toml_path.read_text(encoding="utf-8") if toml_path.exists() else "",
+        "files": sorted(p.name for p in task_dir.iterdir() if p.is_file()),
+    }
+
+
+def run_demo(
+    task_id: Optional[str] = None,
+    repo_spec: Optional[str] = None,
+    ref: Optional[str] = None,
+    settings: Optional[Settings] = None,
+) -> Dict[str, Any]:
+    """Run the 4-step validation proof (base fail -> patch pass -> regression pass -> removed fail)."""
+    t0 = time.monotonic()
+    cfg = settings or load_settings()
+    tasks_dir = _resolve_dir(cfg.tasks_dir)
+    bank = TaskBank(tasks_dir, layout=cfg.package_layout)
+    dirs = bank.task_dirs()
+    if not dirs:
+        raise FileNotFoundError(f"no saved tasks in {tasks_dir}; run `python main.py run-all --seed 42` first")
+    task_dir = (tasks_dir / task_id) if task_id else dirs[0]
+    if not task_dir.exists():
+        raise FileNotFoundError(f"task not found: {task_dir}")
+    task = load_task_dir(task_dir, layout=cfg.package_layout)
+    repo = resolve_repo(repo_spec or cfg.repo, workspace_dir=ROOT / "workspace", ref=ref, settings=cfg.repo_source)
+    box = Sandbox(mode=cfg.sandbox.mode, image=cfg.sandbox.image, timeout_sec=cfg.sandbox.timeout_sec, memory=cfg.sandbox.memory)
+    test_dir = detect_test_dir(repo)
+
+    steps: List[Dict[str, Any]] = []
+    with box.workspace(repo, task.setup_patch or None) as work:
+        (work / "test_task.py").write_text(task.test_code, encoding="utf-8", newline="\n")
+        g1 = run_pytest(box, work, ["test_task.py"])
+        kind = "assertion failure" if any(is_assertion_failure(i.message) for i in g1.issues) else "failure"
+        steps.append({"name": "1. Base repo (before patch)", "passed": not g1.all_passed, "label": "FAIL" if not g1.all_passed else "PASS", "detail": f"{g1.failed} failed, {kind}"})
+
+        applied = box.apply_patch(work, task.solution_patch)
+        if not applied.ok:
+            steps.append({"name": "2. Patched repo (Gate 2)", "passed": False, "label": "FAIL", "detail": applied.stderr.strip()})
+            return {"task_id": task.task_id, "track": task.track, "steps": steps, "ok": False, "duration_sec": round(time.monotonic() - t0, 2)}
+
+        g2 = run_pytest(box, work, ["test_task.py"])
+        steps.append({"name": "2. Patched repo (Gate 2)", "passed": g2.all_passed, "label": "PASS" if g2.all_passed else "FAIL", "detail": f"{g2.passed} passed"})
+
+        g3 = run_pytest(box, work, [test_dir] if test_dir and test_dir != "." else ())
+        steps.append({"name": "3. Existing suite (Gate 3)", "passed": g3.all_passed, "label": "PASS" if g3.all_passed else "FAIL", "detail": f"{g3.passed} passed"})
+
+        rev_file = work.parent / f"rev-{uuid.uuid4().hex}.patch"
+        rev_file.write_text(task.solution_patch if task.solution_patch.endswith("\n") else task.solution_patch + "\n", encoding="utf-8", newline="\n")
+        rev = subprocess.run(["git", "apply", "-R", "--whitespace=nowarn", str(rev_file)], cwd=work, capture_output=True, text=True)
+        rev_file.unlink(missing_ok=True)
+        g_rev = run_pytest(box, work, ["test_task.py"])
+        rev_ok = rev.returncode == 0 and not g_rev.all_passed
+        steps.append({"name": "4. Patch removed (reverse)", "passed": rev_ok, "label": "FAIL" if rev_ok else "UNEXPECTED", "detail": f"{g_rev.failed} failed"})
+
+    return {
+        "task_id": task.task_id,
+        "track": task.track,
+        "files": sorted(p.name for p in task_dir.iterdir() if p.is_file()),
+        "instruction_preview": "\n".join(task.prompt_md.splitlines()[:6]),
+        "patch_headers": [l for l in task.solution_patch.splitlines() if l.startswith(("diff --git", "--- ", "+++ ", "@@ "))],
+        "test_names": [l for l in task.test_code.splitlines() if l.startswith("def test_")][:5],
+        "steps": steps,
+        "ok": all(s["passed"] for s in steps),
+        "duration_sec": round(time.monotonic() - t0, 2),
+    }
+
+
+def run_eval(
+    models: List[str],
+    repo_spec: Optional[str] = None,
+    ref: Optional[str] = None,
+    settings: Optional[Settings] = None,
+    api_keys: Optional[Dict[str, str]] = None,
+    echo: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    cfg = settings or load_settings()
+    repo = resolve_repo(repo_spec or cfg.repo, workspace_dir=ROOT / "workspace", ref=ref, settings=cfg.repo_source)
+    box = Sandbox(mode=cfg.sandbox.mode, image=cfg.sandbox.image, timeout_sec=cfg.sandbox.timeout_sec, memory=cfg.sandbox.memory)
+    old_env: Dict[str, Optional[str]] = {}
+    if api_keys:
+        for prov, val in api_keys.items():
+            if val:
+                env_k = f"{prov.upper()}_API_KEY"
+                old_env[env_k] = os.environ.get(env_k)
+                os.environ[env_k] = val
+    try:
+        return _evaluate(models, _resolve_dir(cfg.tasks_dir), repo, box, cfg.seed, _resolve_dir(cfg.results_dir), echo=echo, price_table=cfg.llm.price_per_1m_tokens)
+    finally:
+        for env_k, prev in old_env.items():
+            if prev is None:
+                os.environ.pop(env_k, None)
+            else:
+                os.environ[env_k] = prev
+
+
+def build_report(settings: Optional[Settings] = None) -> Path:
+    cfg = settings or load_settings()
+    t0 = time.monotonic()
+    r_dir, t_dir, l_dir = _resolve_dir(cfg.results_dir), _resolve_dir(cfg.tasks_dir), _resolve_dir(cfg.logs_dir)
+    _build_report(r_dir, t_dir, l_dir)
+    update_run_summary(r_dir, timings={"report": time.monotonic() - t0})
+    return _build_report(r_dir, t_dir, l_dir)
+
+
+def publish_static_report(settings: Optional[Settings] = None, docs_dir: Optional[Path] = None) -> Path:
+    """Copy self-contained report, charts, task pages, and results.json into docs/ for GitHub Pages."""
+    cfg = settings or load_settings()
+    r_dir, t_dir = _resolve_dir(cfg.results_dir), _resolve_dir(cfg.tasks_dir)
+    out = docs_dir or (ROOT / "docs")
+    out.mkdir(parents=True, exist_ok=True)
+    report_path = r_dir / "report.html"
+    if not report_path.exists():
+        report_path = build_report(cfg)
+    shutil.copy2(report_path, out / "index.html")
+    for png in ("funnel.png", "diversity.png", "pass_at_1.png"):
+        if (r_dir / png).exists():
+            shutil.copy2(r_dir / png, out / png)
+    (out / ".nojekyll").write_text("", encoding="utf-8")
+
+    tasks_out = out / "tasks"
+    if tasks_out.exists():
+        shutil.rmtree(tasks_out)
+    tasks_out.mkdir(parents=True, exist_ok=True)
+    bank = TaskBank(t_dir, layout=cfg.package_layout)
+    for d in bank.task_dirs():
+        dest = tasks_out / d.name
+        dest.mkdir(parents=True, exist_ok=True)
+        for fname in (cfg.package_layout.instruction_file, cfg.package_layout.test_file, cfg.package_layout.solution_patch_file, cfg.package_layout.metadata_json_file, "prompt.md"):
+            src_f = d / fname
+            if src_f.exists():
+                shutil.copy2(src_f, dest / fname)
+
+    summary_data = {
+        "funnel": funnel_counts(load_generation(r_dir)),
+        "eval": json.loads((r_dir / "eval.json").read_text(encoding="utf-8")) if (r_dir / "eval.json").exists() else None,
+        "run_summary": json.loads((r_dir / "run_summary.json").read_text(encoding="utf-8")) if (r_dir / "run_summary.json").exists() else None,
+        "tasks": list_tasks(t_dir, r_dir, cfg),
+    }
+    (out / "results.json").write_text(json.dumps(summary_data, indent=2, sort_keys=True), encoding="utf-8", newline="\n")
+    return out / "index.html"
+
+
+# ----------------------------------------------------------------------------- background jobs
+def _scrub(text: str, secrets: List[str]) -> str:
+    out = text
+    for s in secrets:
+        if s:
+            out = out.replace(s, "***")
+    return out
+
+
+def start_generation(options: Dict[str, Any]) -> str:
+    """Start a background generation (+ optional eval/report) job. Only one running job at a time."""
+    with _JOB_LOCK:
+        for jid, j in _JOBS.items():
+            if j["status"] == "running":
+                raise RuntimeError(f"job {jid} is already running")
+        job_id = uuid.uuid4().hex[:12]
+        cancel_ev = threading.Event()
+        _CANCEL_EVENTS[job_id] = cancel_ev
+        _JOBS[job_id] = {
+            "job_id": job_id,
+            "status": "running",
+            "stage": "starting",
+            "progress": 0.0,
+            "log_lines": [],
+            "result": None,
+            "error": None,
+        }
+
+    cfg = load_settings()
+    if options.get("repo"):
+        cfg.repo = str(options["repo"])
+    if options.get("provider"):
+        cfg.llm.provider = str(options["provider"]).lower()
+    if options.get("model"):
+        cfg.llm.model = str(options["model"])
+    if options.get("track_b_mode"):
+        cfg.generation.track_b_mode = str(options["track_b_mode"])
+    if options.get("seed") is not None:
+        cfg.seed = int(options["seed"])
+    if options.get("no_cache"):
+        cfg.llm.cache = False
+
+    api_key = options.get("api_key") or None
+    secrets = [str(api_key)] if api_key else []
+    tracks = options.get("tracks") or (["A", "B"] if options.get("track", "both") == "both" else [options["track"]])
+    n = int(options.get("n", cfg.generation.n_per_track))
+    seed = int(options.get("seed", cfg.seed))
+    ref = options.get("ref")
+    tasks_dir = Path(options["tasks_dir"]) if options.get("tasks_dir") else _resolve_dir(cfg.tasks_dir)
+    results_dir = Path(options["results_dir"]) if options.get("results_dir") else _resolve_dir(cfg.results_dir)
+    logs_dir = Path(options["logs_dir"]) if options.get("logs_dir") else _resolve_dir(cfg.logs_dir)
+    job_log = logs_dir / "jobs" / f"{job_id}.log"
+    job_log.parent.mkdir(parents=True, exist_ok=True)
+
+    def log(msg: str) -> None:
+        clean = _scrub(str(msg), secrets)
+        with _JOB_LOCK:
+            _JOBS[job_id]["log_lines"].append(clean)
+        with job_log.open("a", encoding="utf-8") as h:
+            h.write(clean + "\n")
+
+    def set_stage(stage: str, prog: float) -> None:
+        with _JOB_LOCK:
+            _JOBS[job_id]["stage"] = stage
+            _JOBS[job_id]["progress"] = prog
+
+    def worker() -> None:
+        try:
+            set_stage("analyze", 0.1)
+            log(f"[{job_id}] preflight on {cfg.repo}")
+            pre = run_preflight(cfg.repo, ref=ref, settings=cfg)
+            if not pre.ok or pre.resolved_path is None:
+                raise RuntimeError("; ".join(f"{c.name}: {c.detail}" for c in pre.checks if not c.passed))
+            if cancel_ev.is_set():
+                with _JOB_LOCK:
+                    _JOBS[job_id].update(status="cancelled", stage="cancelled")
+                return
+
+            set_stage("generate", 0.3)
+            box = Sandbox(mode=cfg.sandbox.mode, image=cfg.sandbox.image, timeout_sec=cfg.sandbox.timeout_sec, memory=cfg.sandbox.memory, python_exe=pre.python_exe)
+            llm = LLMClient(cfg.llm.provider, cfg.llm.model, cache=cfg.llm.cache, api_key=api_key)
+            records = run_generation(cfg, llm, box, pre.resolved_path, tasks_dir, results_dir, logs_dir, tracks, n, seed, echo=log)
+            if cancel_ev.is_set():
+                with _JOB_LOCK:
+                    _JOBS[job_id].update(status="cancelled", stage="cancelled")
+                return
+
+            set_stage("report", 0.9)
+            _build_report(results_dir, tasks_dir, logs_dir)
+            counts = funnel(records)
+            with _JOB_LOCK:
+                _JOBS[job_id].update(status="completed", stage="save", progress=1.0, result={"funnel": counts, "llm_stats": llm.stats})
+            log(f"[{job_id}] done: {counts}")
+        except Exception as exc:
+            err = _scrub(str(exc), secrets)
+            log(f"[{job_id}] error: {err}")
+            with _JOB_LOCK:
+                _JOBS[job_id].update(status="failed", error=err)
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    return job_id
+
+
+def get_job(job_id: str) -> Dict[str, Any]:
+    with _JOB_LOCK:
+        job = _JOBS.get(job_id)
+        if job is None:
+            raise KeyError(f"unknown job: {job_id}")
+        return {**job, "log_lines": list(job["log_lines"])}
+
+
+def cancel_job(job_id: str) -> bool:
+    with _JOB_LOCK:
+        ev = _CANCEL_EVENTS.get(job_id)
+        if ev is None:
+            return False
+        ev.set()
+        if _JOBS[job_id]["status"] == "running":
+            _JOBS[job_id]["status"] = "cancelled"
+        return True

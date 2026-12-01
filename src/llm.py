@@ -112,6 +112,7 @@ class HTTPProvider:
 
     def __init__(
         self, name: str, model: Optional[str] = None, cache: bool = True, cache_dir: Optional[Path] = None,
+        api_key: Optional[str] = None,
     ) -> None:
         if name not in DEFAULT_MODELS:
             raise LLMError(f"unknown provider '{name}' (use mock, gemini, groq, deepseek or nvidia)")
@@ -119,6 +120,7 @@ class HTTPProvider:
         self.model = model or DEFAULT_MODELS[name]
         self.cache = cache and os.environ.get("LLM_CACHE", "").strip().lower() not in ("0", "false", "no")
         self.cache_dir = Path(cache_dir) if cache_dir is not None else DEFAULT_CACHE_DIR
+        self._explicit_api_key = api_key
         self.cache_hits = 0
         self.cache_misses = 0
         self.calls = 0
@@ -126,6 +128,8 @@ class HTTPProvider:
         self.completion_tokens = 0
 
     def _api_key(self) -> str:
+        if self._explicit_api_key:
+            return self._explicit_api_key
         env_name = f"{self.name.upper()}_API_KEY"
         key = os.environ.get(env_name)
         if not key:
@@ -218,12 +222,13 @@ class LLMClient:
 
     def __init__(
         self, provider: str = "mock", model: Optional[str] = None, cache: bool = True, cache_dir: Optional[Path] = None,
+        api_key: Optional[str] = None,
     ) -> None:
         provider = provider.lower()
         self.provider = (
             MockProvider(model or "mock")
             if provider.startswith("mock")
-            else HTTPProvider(provider, model, cache=cache, cache_dir=cache_dir)
+            else HTTPProvider(provider, model, cache=cache, cache_dir=cache_dir, api_key=api_key)
         )
         self.name = self.provider.name if self.provider.name != "mock" else (model or "mock")
         self._mock_calls = 0
