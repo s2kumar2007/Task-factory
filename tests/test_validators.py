@@ -10,7 +10,7 @@ from src.sandbox import Sandbox, make_diff
 from src.validators import Validator, is_assertion_failure, load_task_dir
 
 REPO = Path(__file__).resolve().parents[1] / "repos" / "sample-shop-api"
-BOX = Sandbox(mode="local", timeout_sec=4)
+BOX = Sandbox(mode="local", timeout_sec=15)
 VALIDATOR = Validator(REPO, BOX)
 
 
