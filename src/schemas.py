@@ -199,6 +199,7 @@ class ValidationInfo(BaseModel):
 class TaskMetadata(BaseModel):
     task_id: str
     repo: str
+    base_commit: str = "unknown"
     track: Track
     difficulty: Difficulty
     category: str
@@ -251,6 +252,12 @@ class BankSettings(BaseModel):
     similarity_threshold: float = 0.8
 
 
+class RepoSourceSettings(BaseModel):
+    allowed_hosts: List[str] = Field(default_factory=lambda: ["github.com", "gitlab.com"])
+    max_repo_mb: int = 200
+    clone_timeout_sec: float = 120
+
+
 class PackageLayoutSettings(BaseModel):
     instruction_file: str = "instruction.md"
     write_prompt_alias: bool = True
@@ -273,6 +280,7 @@ class Settings(BaseModel):
     generation: GenerationSettings = GenerationSettings()
     validation: ValidationSettings = ValidationSettings()
     bank: BankSettings = BankSettings()
+    repo_source: RepoSourceSettings = RepoSourceSettings()
     package_layout: PackageLayoutSettings = PackageLayoutSettings()
 
 

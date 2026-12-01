@@ -6,6 +6,7 @@ from pathlib import Path
 
 from src.analyzer import analyze_repo, check_no_hardcoding
 from src.llm import LLMClient, LLMError, list_provider_models
+from src.repo_source import RepoSourceError, resolve_repo
 from src.sandbox import Sandbox
 from src.validators import Validator, load_task_dir
 from src.schemas import ROOT, Settings, load_settings
@@ -25,9 +26,18 @@ def resolve(path: str) -> Path:
     return p if p.is_absolute() else ROOT / p
 
 
+def resolve_target_repo(args, settings: Settings) -> Path:
+    return resolve_repo(
+        settings.repo,
+        workspace_dir=ROOT / "workspace",
+        ref=getattr(args, "ref", None),
+        settings=settings.repo_source,
+    )
+
+
 def cmd_analyze(args, settings: Settings) -> int:
     box = make_sandbox(settings)
-    index = analyze_repo(resolve(settings.repo), box)
+    index = analyze_repo(resolve_target_repo(args, settings), box)
     out = resolve(settings.results_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "repo_index.json").write_text(index.model_dump_json(indent=2))
@@ -47,7 +57,7 @@ def cmd_generate(args, settings: Settings) -> int:
     box, llm = make_sandbox(settings), make_llm(settings)
     tracks = ["A", "B"] if args.track == "both" else [args.track]
     print(f"generating {args.n} task(s) per track {tracks} with seed {args.seed} (llm: {llm.name}, sandbox: {box.mode})")
-    records = run_generation(settings, llm, box, resolve(settings.repo), resolve(settings.tasks_dir),
+    records = run_generation(settings, llm, box, resolve_target_repo(args, settings), resolve(settings.tasks_dir),
                              resolve(settings.results_dir), resolve(settings.logs_dir), tracks, args.n, args.seed)
     counts = funnel(records)
     print("funnel: " + " -> ".join(f"{name} {counts[name]}" for name in FUNNEL_STAGES))
@@ -63,7 +73,7 @@ def cmd_eval(args, settings: Settings) -> int:
     models = [x.strip() for x in args.models.split(",") if x.strip()]
     box = make_sandbox(settings)
     print(f"evaluating {models} on the saved tasks (sandbox: {box.mode})")
-    out = evaluate(models, resolve(settings.tasks_dir), resolve(settings.repo), box, settings.seed,
+    out = evaluate(models, resolve(settings.tasks_dir), resolve_target_repo(args, settings), box, settings.seed,
                    resolve(settings.results_dir), price_table=settings.llm.price_per_1m_tokens)
     for name, stats in out["models"].items():
         by_d = ", ".join(f"{d} {s['passed']}/{s['n']}" for d, s in stats["by_difficulty"].items())
@@ -98,8 +108,9 @@ def cmd_run_all(args, settings: Settings) -> int:
                 if item.name != ".gitkeep":
                     shutil.rmtree(item) if item.is_dir() else item.unlink()
     n = args.n or settings.generation.n_per_track
-    cmd_generate(argparse.Namespace(track="both", n=n, seed=args.seed), settings)
-    cmd_eval(argparse.Namespace(models="mock-weak,mock-medium,mock-strong"), settings)
+    ref = getattr(args, "ref", None)
+    cmd_generate(argparse.Namespace(track="both", n=n, seed=args.seed, ref=ref), settings)
+    cmd_eval(argparse.Namespace(models="mock-weak,mock-medium,mock-strong", ref=ref), settings)
     cmd_report(args, settings)
     print(final_summary(resolve(settings.results_dir), resolve(settings.tasks_dir)))
     return 0
@@ -108,7 +119,7 @@ def cmd_run_all(args, settings: Settings) -> int:
 def cmd_validate(args, settings: Settings) -> int:
     task_dir = resolve(args.task) if not Path(args.task).exists() else Path(args.task).resolve()
     task = load_task_dir(task_dir, layout=settings.package_layout)
-    validator = Validator(resolve(settings.repo), make_sandbox(settings), settings.validation)
+    validator = Validator(resolve_target_repo(args, settings), make_sandbox(settings), settings.validation)
     result = validator.run_gates(task)
     if result.passed:
         result = validator.validate_all(task)
@@ -165,7 +176,7 @@ def cmd_demo(args, settings: Settings) -> int:
         return 1
 
     task = load_task_dir(task_dir)
-    repo = resolve(settings.repo)
+    repo = resolve_target_repo(args, settings)
     box = make_sandbox(settings)
     test_dir = detect_test_dir(repo)
 
@@ -232,7 +243,7 @@ def cmd_export_tasks(args, settings: Settings) -> int:
     out_dir = resolve(args.out) if not Path(args.out).is_absolute() else Path(args.out)
     out_jsonl = export_tasks(
         resolve(settings.tasks_dir),
-        resolve(settings.repo),
+        resolve_target_repo(args, settings),
         make_sandbox(settings),
         out_dir,
         layout=args.layout,
@@ -246,23 +257,28 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="main.py", description="Coding task factory")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("analyze", help="index a repo and run its baseline tests")
-    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
+    p.add_argument("--repo", default=None, help="target repository path or Git URL (overrides settings.yaml)")
+    p.add_argument("--ref", default=None, help="git branch, tag, or commit SHA")
     p = sub.add_parser("generate", help="generate, validate and save tasks")
-    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
+    p.add_argument("--repo", default=None, help="target repository path or Git URL (overrides settings.yaml)")
+    p.add_argument("--ref", default=None, help="git branch, tag, or commit SHA")
     p.add_argument("--track", choices=["A", "B", "both"], default="both")
     p.add_argument("--n", type=int, default=10)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--no-cache", action="store_true", help="disable the LLM disk cache")
     p = sub.add_parser("validate", help="validate one saved task")
     p.add_argument("--task", required=True)
-    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
+    p.add_argument("--repo", default=None, help="target repository path or Git URL (overrides settings.yaml)")
+    p.add_argument("--ref", default=None, help="git branch, tag, or commit SHA")
     p = sub.add_parser("eval", help="benchmark models on the saved tasks")
-    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
+    p.add_argument("--repo", default=None, help="target repository path or Git URL (overrides settings.yaml)")
+    p.add_argument("--ref", default=None, help="git branch, tag, or commit SHA")
     p.add_argument("--models", default="mock-weak,mock-strong")
     p.add_argument("--no-cache", action="store_true", help="disable the LLM disk cache")
     sub.add_parser("report", help="build charts and results/report.html")
     p = sub.add_parser("run-all", help="generate -> validate -> eval -> report")
-    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
+    p.add_argument("--repo", default=None, help="target repository path or Git URL (overrides settings.yaml)")
+    p.add_argument("--ref", default=None, help="git branch, tag, or commit SHA")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--n", type=int, default=0, help="tasks per track (default: generation.n_per_track in settings)")
     p.add_argument("--no-cache", action="store_true", help="disable the LLM disk cache")
@@ -271,11 +287,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--provider", required=True, help="provider name (groq, deepseek, nvidia)")
     p = sub.add_parser("demo", help="fast live validation demo on one saved task")
     p.add_argument("--task", default=None, help="task id in tasks/ (default: first saved task)")
-    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
+    p.add_argument("--repo", default=None, help="target repository path or Git URL (overrides settings.yaml)")
+    p.add_argument("--ref", default=None, help="git branch, tag, or commit SHA")
     p = sub.add_parser("export-tasks", help="export task bank to SWE-bench JSONL + folders")
     p.add_argument("--layout", choices=["swebench", "default"], default="swebench")
     p.add_argument("--out", default="exported", help="output directory")
-    p.add_argument("--repo", default=None, help="target repository path (overrides settings.yaml)")
+    p.add_argument("--repo", default=None, help="target repository path or Git URL (overrides settings.yaml)")
+    p.add_argument("--ref", default=None, help="git branch, tag, or commit SHA")
     return parser
 
 

@@ -53,6 +53,8 @@ def build_metadata(
     packages: Optional[List[str]] = None,
     provider: Optional[str] = None,
     model: Optional[str] = None,
+    base_commit: str = "unknown",
+    repo_name: Optional[str] = None,
 ) -> TaskMetadata:
     def passed(name: str) -> Optional[bool]:
         gate = result.get(name)
@@ -60,7 +62,7 @@ def build_metadata(
 
     mutation = result.get("mutation")
     return TaskMetadata(
-        task_id=cand.task_id, repo=Path(settings.repo).name, track=Track(cand.track),
+        task_id=cand.task_id, repo=repo_name or Path(settings.repo).name, base_commit=base_commit, track=Track(cand.track),
         difficulty=estimate_difficulty(cand.solution_patch, cand.test_code, packages=packages), category=cand.category,
         target_files=cand.target_files,
         provider=provider or settings.llm.provider,
@@ -125,14 +127,16 @@ def run_generation(
             echo(f"  [duplicate] {cand.task_id}: {duplicate}")
             continue
         model_name = settings.llm.model or llm.name
+        head_sha = _git_head(repo)
         meta = build_metadata(
             cand, result, attempts, time.monotonic() - start, settings,
             packages=index.packages, provider=settings.llm.provider, model=model_name,
+            base_commit=head_sha, repo_name=index.repo,
         )
         bank.save(
             cand,
             meta,
-            base_commit=_git_head(repo),
+            base_commit=head_sha,
             created_with={"provider": settings.llm.provider, "model": model_name},
             seed=seed,
         )

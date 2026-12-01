@@ -3,5 +3,7 @@ __pycache__/
 .env
 .pytest_cache/
 .cache/
+.venv/
+workspace/
 results/
 logs/

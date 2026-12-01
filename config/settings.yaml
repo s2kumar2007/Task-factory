@@ -32,6 +32,13 @@ validation:
 bank:
   similarity_threshold: 0.8
 
+repo_source:
+  allowed_hosts:
+    - github.com
+    - gitlab.com
+  max_repo_mb: 200
+  clone_timeout_sec: 120
+
 package_layout:
   instruction_file: instruction.md
   write_prompt_alias: true
