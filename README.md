@@ -7,6 +7,14 @@ and every saved task has passed three hard validation gates plus flakiness, muta
 The project also benchmarks models on the tasks (Pass@1) and produces a static HTML report as evidence that the tasks are
 **different** (diversity table), **reliable** (gates, flakiness, mutation score, failure analysis) and **repeatable** (seeded; two runs give identical output).
 
+## Quick start without the terminal
+
+1. **Windows:** double-click `start.bat` (or run `start.bat` from Explorer).
+2. **Mac / Linux:** run `./start.sh`.
+3. Your browser opens the **Streamlit web interface** (`dashboard/app.py`) — or launch it from CLI with `python main.py ui`.
+
+*(Optional Docker UI: `docker compose up --build` using `Dockerfile.ui` and `docker-compose.yml`.)*
+
 ## How a judge can verify in 3 commands
 
 ```bash
@@ -14,6 +22,7 @@ pytest -q                                     # full test suite (project + sampl
 python main.py run-all --seed 42              # end-to-end mock run -> tasks/, results/report.html
 python main.py demo                           # <60s live validation proof (base fail -> patch pass -> regression -> removed fail)
 ```
+Or simply launch the web UI (`start.bat` / `./start.sh` / `python main.py ui`) and click through the tabs.
 
 ## Architecture
 
@@ -100,6 +109,35 @@ python main.py list-models --provider nvidia                # list models via GE
 python main.py check-hardcoding                             # verify src/ has no repo-specific strings outside mock_library.py
 pytest                                                      # project tests + the sample repo's own tests
 ```
+
+## Web interface (`dashboard/app.py`)
+
+Six tabs backed by `src/service.py` (the same functions used by the CLI):
+1. **Setup & Repo:** Paste a GitHub URL or local path (+ optional ref), click **Check repo** (`preflight`), pick provider/model, enter an optional session-only API key, and configure track/count/seed.
+2. **Generate:** Run task generation in a background thread with a live stage progress bar, live log, funnel chart, failure analysis, and **Cancel** button.
+3. **Task Browser:** Filter saved tasks by track/difficulty and inspect instructions, syntax-highlighted patches/tests, metadata, and gate results.
+4. **Validation Proof:** Pick any saved task and run the 4-step proof (base fails -> patch passes -> regression passes -> reverse patch fails).
+5. **Benchmark:** Run `eval` across multiple model specs with separated **Mock** and **Real model** Pass@1 tables.
+6. **Report & Publish:** View `results/report.html`, download `report.html` or `tasks.zip`, export SWE-bench JSONL, or publish to `docs/`.
+
+### Run on any GitHub repository
+Pass a GitHub/GitLab HTTPS URL (with optional `@<ref>` or `--ref <branch|tag|sha>`) to `--repo` or the Setup tab:
+```bash
+python main.py preflight --repo https://github.com/owner/repo@main
+python main.py run-all  --repo https://github.com/owner/repo --n 10 --seed 42
+```
+Clones use `git clone --depth 1 -c core.hooksPath=/dev/null --no-recurse-submodules` into `workspace/<owner>__<name>/<commit>` (size-guarded by `repo_source.max_repo_mb`), and `preflight` installs repo dependencies into an isolated venv inside `workspace/venvs/`.
+
+### Read-only hosted mode
+Set `FACTORY_READ_ONLY=1` before starting Streamlit to hide Setup, Generate, Validation Proof, and Benchmark controls and expose only **Task Browser** and **Report & Publish**.
+
+### Publish results with GitHub Pages
+Run `python main.py publish-report` (or click **Publish static report** in the Report tab) to copy `docs/index.html`, charts, `docs/results.json`, `docs/.nojekyll`, and `docs/tasks/<id>/`. Then in GitHub: **Settings -> Pages -> Deploy from a branch -> `main` / `/docs`**.
+
+### Safety notes
+- Generated tests and patches always execute inside the sandbox (`Docker --network none` when available, otherwise temp dir + subprocess), never directly on your working repo.
+- Git clones disable hooks (`core.hooksPath=/dev/null`), disable submodule recursion, reject credentials in URLs, and enforce `repo_source.allowed_hosts` and `max_repo_mb`.
+- Session API keys entered in the UI live only in `st.session_state` in memory and are scrubbed from job logs, cache, and reports. Hosting a public generator without authentication is not recommended.
 
 ## Live demo
 

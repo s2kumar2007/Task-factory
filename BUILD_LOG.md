@@ -97,3 +97,12 @@
 - **Change 7 (Configurable layout & JSONL export):** Added `package_layout` in `config/settings.yaml` and `python main.py export-tasks --layout swebench --out exported/` producing SWE-bench-style `tasks.jsonl` with `FAIL_TO_PASS` and `PASS_TO_PASS`.
 - **Change 8 (Docs):** Updated `README.md` and `BUILD_LOG.md`.
 - **Skipped / Environment limits:** Docker-only tests remain skipped (no Docker daemon); live API calls (`gemini`, `groq`, `deepseek`, `nvidia`) were not executed (no API keys in environment; all HTTP paths, token usage, JSON-mode fallback, and `list-models` are verified with fake transports). Python-only by design (language adapters noted in Future work).
+
+## Web Interface, GitHub URL Input, Preflight & Launchers (Changes 1-6)
+- **Change 1 (GitHub URL input):** Added `src/repo_source.py` (`resolve_repo`, `parse_repo_spec`, `validate_git_url`, `git_head`) with `repo_source` settings in `config/settings.yaml`, `--ref` CLI flag, `base_commit` in `metadata.json` and `task.toml`, size/host/credential guards, and bare-remote tests in `tests/test_repo_source.py`.
+- **Change 2 (Preflight & dependency setup):** Added `run_preflight` and `setup_repo_venv` in `src/analyzer.py`, `python_exe` support in `src/sandbox.py`, `python main.py preflight`, and clean preflight stops in `generate` / `run-all`.
+- **Change 3 (Service layer):** Added `src/service.py` (`environment_check`, `run_preflight`, `list_tasks`, `load_task_details`, `run_demo`, `run_eval`, `build_report`, `publish_static_report`, and single-job background `start_generation`/`get_job`/`cancel_job` with secret scrubbing and `logs/jobs/<id>.log`). Wired `main.py` to call `src/service.py`.
+- **Change 4 (Streamlit web UI):** Added `dashboard/app.py` with 6 tabs, sidebar environment diagnostics, session-only API key handling, and `FACTORY_READ_ONLY=1` mode. Verified headless Streamlit serves HTTP 200 (`streamlit 1.62.0`) and unit tests in `tests/test_dashboard.py`.
+- **Change 5 (Launchers, static report & CI):** Added `start.bat`, `start.sh`, `Dockerfile.ui`, `docker-compose.yml`, `python main.py ui`, `python main.py publish-report` (`docs/`), and `.github/workflows/tests.yml`.
+- **Change 6 (Docs):** Updated `README.md` and `BUILD_LOG.md`.
+- **Assumptions / Skipped:** Docker-only tests remain skipped (no Docker daemon in this environment); `Dockerfile.ui` and `docker-compose.yml` were not built/started live due to no Docker daemon; `start.sh` was written for Mac/Linux and not executed directly on Windows.
