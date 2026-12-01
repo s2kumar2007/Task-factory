@@ -131,6 +131,7 @@ class Sandbox:
         image: str = "coding-task-factory-sandbox",
         timeout_sec: float = 15,
         memory: str = "512m",
+        python_exe: Optional[str] = None,
     ) -> None:
         if mode not in ("docker", "local", "auto"):
             raise ValueError(f"unknown sandbox mode: {mode}")
@@ -138,6 +139,7 @@ class Sandbox:
         self.image = image
         self.timeout_sec = timeout_sec
         self.memory = memory
+        self.python_exe = python_exe
         self._mode: Optional[str] = None
 
     @property
@@ -206,7 +208,8 @@ class Sandbox:
         return self._run_local(workdir, list(cmd), timeout)
 
     def _run_local(self, workdir: Path, cmd: List[str], timeout: float) -> RunResult:
-        argv = [sys.executable if c == "python" else c for c in cmd]
+        py = self.python_exe or sys.executable
+        argv = [py if c == "python" else c for c in cmd]
         if local_network_isolation():
             argv = ["unshare", "-rn", *argv]
         env = {

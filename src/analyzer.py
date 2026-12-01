@@ -141,3 +141,129 @@ def analyze_repo(repo: Path, box: Optional[Sandbox] = None, run_tests: bool = Tr
             if module.path in baseline.excluded_modules:
                 module.excluded, module.exclusion_reason = True, "baseline tests fail"
     return RepoIndex(repo=repo.name, modules=modules, packages=packages, test_dir=test_dir, baseline=baseline)
+
+
+# ----------------------------------------------------------------------------- preflight & dependency setup
+from dataclasses import dataclass, field
+
+
+@dataclass
+class PreflightCheck:
+    name: str
+    passed: bool
+    detail: str
+
+
+@dataclass
+class PreflightResult:
+    repo: str
+    resolved_path: Optional[Path]
+    checks: List[PreflightCheck] = field(default_factory=list)
+    usable_modules: int = 0
+    python_exe: Optional[str] = None
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.checks) and all(c.passed for c in self.checks)
+
+
+def _has_external_deps(repo: Path) -> Optional[str]:
+    """Return dependency manifest filename if the repo declares installable dependencies, else None."""
+    if (repo / "requirements.txt").exists() and (repo / "requirements.txt").read_text(encoding="utf-8").strip():
+        return "requirements.txt"
+    if (repo / "setup.py").exists():
+        return "setup.py"
+    pp = repo / "pyproject.toml"
+    if pp.exists():
+        text = pp.read_text(encoding="utf-8")
+        if "dependencies" in text:
+            return "pyproject.toml"
+    return None
+
+
+def setup_repo_venv(repo: Path, workspace_dir: Path, manifest: str, timeout_sec: float = 180) -> str:
+    """Create an isolated venv in workspace/venvs/ (outside repo) and install dependencies."""
+    import hashlib
+    import subprocess
+    import sys
+
+    key = hashlib.sha1(str(repo.resolve()).encode("utf-8")).hexdigest()[:12]
+    venv_dir = Path(workspace_dir) / "venvs" / f"{repo.name}-{key}"
+    py_path = venv_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    if not py_path.exists():
+        venv_dir.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([sys.executable, "-m", "venv", str(venv_dir)], check=True, capture_output=True, text=True, timeout=60)
+    cmd = [str(py_path), "-m", "pip", "install", "-q", "pytest"]
+    if manifest == "requirements.txt":
+        cmd += ["-r", str(repo / "requirements.txt")]
+    else:
+        cmd += ["-e", str(repo)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec)
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or proc.stdout).strip()[:400])
+    return str(py_path)
+
+
+def run_preflight(
+    spec: str,
+    workspace_dir: Optional[Path] = None,
+    ref: Optional[str] = None,
+    settings=None,
+    box: Optional[Sandbox] = None,
+    install_deps: bool = True,
+) -> PreflightResult:
+    """Run preflight checks on a local repo or Git URL before task generation."""
+    from src.repo_source import RepoSourceError, resolve_repo
+    from src.schemas import Settings
+
+    cfg = settings or Settings()
+    ws = workspace_dir or (ROOT / "workspace")
+    checks: List[PreflightCheck] = []
+    try:
+        repo = resolve_repo(spec, workspace_dir=ws, ref=ref, settings=cfg.repo_source)
+        checks.append(PreflightCheck("repo_resolved", True, f"resolved to {repo.name}"))
+    except RepoSourceError as exc:
+        checks.append(PreflightCheck("repo_resolved", False, str(exc)))
+        return PreflightResult(repo=spec, resolved_path=None, checks=checks)
+
+    size_mb = sum(p.stat().st_size for p in repo.rglob("*") if p.is_file()) / (1024 * 1024)
+    size_ok = size_mb <= cfg.repo_source.max_repo_mb
+    checks.append(PreflightCheck("repo_size", size_ok, f"{size_mb:.1f} MB (limit {cfg.repo_source.max_repo_mb} MB)"))
+
+    py_files = [p for p in repo.rglob("*.py") if not (set(p.relative_to(repo).parts) & SKIP_DIRS)]
+    if not py_files:
+        checks.append(PreflightCheck("language_python", False, "no Python files found; only Python repositories are supported"))
+        return PreflightResult(repo=repo.name, resolved_path=repo, checks=checks)
+    checks.append(PreflightCheck("language_python", True, f"{len(py_files)} Python file(s) found"))
+
+    test_dir = detect_test_dir(repo)
+    if not test_dir:
+        checks.append(PreflightCheck("tests_found", False, "no tests directory or test_*.py files found"))
+        return PreflightResult(repo=repo.name, resolved_path=repo, checks=checks)
+    checks.append(PreflightCheck("tests_found", True, f"tests found in '{test_dir}'"))
+
+    python_exe: Optional[str] = None
+    manifest = _has_external_deps(repo)
+    if manifest and install_deps:
+        try:
+            python_exe = setup_repo_venv(repo, ws, manifest)
+            checks.append(PreflightCheck("dependencies", True, f"installed from {manifest} into isolated venv"))
+        except Exception as exc:
+            checks.append(PreflightCheck("dependencies", False, f"pip install from {manifest} failed: {exc}"))
+            return PreflightResult(repo=repo.name, resolved_path=repo, checks=checks)
+    else:
+        checks.append(PreflightCheck("dependencies", True, f"manifest: {manifest}" if manifest else "no external dependency manifest"))
+
+    sb = box or Sandbox(mode=cfg.sandbox.mode, image=cfg.sandbox.image, timeout_sec=cfg.sandbox.timeout_sec, memory=cfg.sandbox.memory, python_exe=python_exe)
+    if python_exe and sb.python_exe is None:
+        sb = Sandbox(mode=sb.requested_mode, image=sb.image, timeout_sec=sb.timeout_sec, memory=sb.memory, python_exe=python_exe)
+    index = analyze_repo(repo, sb)
+    b = index.baseline
+    base_ok = b is not None and (b.passed > 0 or b.ok)
+    checks.append(PreflightCheck(
+        "baseline_tests", base_ok,
+        f"{b.passed} passed, {b.failed} failed, {b.errors} errors" if b else "baseline did not run",
+    ))
+    usable = len(index.usable_modules())
+    checks.append(PreflightCheck("usable_modules", usable > 0, f"{usable} usable module(s)"))
+    return PreflightResult(repo=repo.name, resolved_path=repo, checks=checks, usable_modules=usable, python_exe=python_exe)

@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from src.analyzer import analyze_repo, check_no_hardcoding
+from src.analyzer import analyze_repo, check_no_hardcoding, run_preflight
 from src.llm import LLMClient, LLMError, list_provider_models
 from src.repo_source import RepoSourceError, resolve_repo
 from src.sandbox import Sandbox
@@ -51,13 +51,29 @@ def cmd_analyze(args, settings: Settings) -> int:
     return 0 if b.ok else 1
 
 
+def cmd_preflight(args, settings: Settings) -> int:
+    res = run_preflight(settings.repo, ref=getattr(args, "ref", None), settings=settings, install_deps=not getattr(args, "no_install", False))
+    print(f"preflight: {res.repo}")
+    for c in res.checks:
+        print(f"  [{'PASS' if c.passed else 'FAIL'}] {c.name:<16} {c.detail}")
+    return 0 if res.ok else 1
+
+
 def cmd_generate(args, settings: Settings) -> int:
     from src.pipeline import FUNNEL_STAGES, funnel, run_generation
 
-    box, llm = make_sandbox(settings), make_llm(settings)
+    pre = run_preflight(settings.repo, ref=getattr(args, "ref", None), settings=settings)
+    if not pre.ok or pre.resolved_path is None:
+        for c in pre.checks:
+            if not c.passed:
+                print(f"preflight failed [{c.name}]: {c.detail}", file=sys.stderr)
+        return 1
+    box = Sandbox(mode=settings.sandbox.mode, image=settings.sandbox.image, timeout_sec=settings.sandbox.timeout_sec,
+                  memory=settings.sandbox.memory, python_exe=pre.python_exe)
+    llm = make_llm(settings)
     tracks = ["A", "B"] if args.track == "both" else [args.track]
     print(f"generating {args.n} task(s) per track {tracks} with seed {args.seed} (llm: {llm.name}, sandbox: {box.mode})")
-    records = run_generation(settings, llm, box, resolve_target_repo(args, settings), resolve(settings.tasks_dir),
+    records = run_generation(settings, llm, box, pre.resolved_path, resolve(settings.tasks_dir),
                              resolve(settings.results_dir), resolve(settings.logs_dir), tracks, args.n, args.seed)
     counts = funnel(records)
     print("funnel: " + " -> ".join(f"{name} {counts[name]}" for name in FUNNEL_STAGES))
@@ -109,7 +125,8 @@ def cmd_run_all(args, settings: Settings) -> int:
                     shutil.rmtree(item) if item.is_dir() else item.unlink()
     n = args.n or settings.generation.n_per_track
     ref = getattr(args, "ref", None)
-    cmd_generate(argparse.Namespace(track="both", n=n, seed=args.seed, ref=ref), settings)
+    if cmd_generate(argparse.Namespace(track="both", n=n, seed=args.seed, ref=ref), settings) != 0:
+        return 1
     cmd_eval(argparse.Namespace(models="mock-weak,mock-medium,mock-strong", ref=ref), settings)
     cmd_report(args, settings)
     print(final_summary(resolve(settings.results_dir), resolve(settings.tasks_dir)))
@@ -256,6 +273,10 @@ def cmd_export_tasks(args, settings: Settings) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="main.py", description="Coding task factory")
     sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("preflight", help="run preflight checks and dependency setup on a repo")
+    p.add_argument("--repo", default=None, help="target repository path or Git URL (overrides settings.yaml)")
+    p.add_argument("--ref", default=None, help="git branch, tag, or commit SHA")
+    p.add_argument("--no-install", action="store_true", help="skip venv/pip dependency installation")
     p = sub.add_parser("analyze", help="index a repo and run its baseline tests")
     p.add_argument("--repo", default=None, help="target repository path or Git URL (overrides settings.yaml)")
     p.add_argument("--ref", default=None, help="git branch, tag, or commit SHA")
@@ -298,6 +319,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 COMMANDS = {
+    "preflight": cmd_preflight,
     "analyze": cmd_analyze, "generate": cmd_generate,
     "validate": cmd_validate, "eval": cmd_eval,
     "report": cmd_report, "run-all": cmd_run_all,
