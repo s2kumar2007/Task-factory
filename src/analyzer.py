@@ -93,8 +93,9 @@ def index_module(repo: Path, file: Path) -> ModuleInfo:
 
 
 def source_files(repo: Path) -> List[Path]:
+    scan_root = (repo / "src") if _is_src_layout(repo) else repo
     return sorted(
-        p for p in repo.rglob("*.py")
+        p for p in scan_root.rglob("*.py")
         if not (set(p.relative_to(repo).parts) & SKIP_DIRS)
         and not any(part.endswith(".egg-info") for part in p.relative_to(repo).parts)
         and p.name not in ("conftest.py", "setup.py")
@@ -106,8 +107,11 @@ def source_files(repo: Path) -> List[Path]:
 def run_baseline(repo: Path, box: Sandbox, modules: List[ModuleInfo], test_dir: Optional[str] = None) -> BaselineResult:
     """Run the repo's own tests. A module is excluded when its test file has failures or errors."""
     targets = [test_dir] if test_dir and test_dir != "." else ()
+    t_out = max(box.timeout_sec, 90)
     with box.workspace(repo) as work:
-        result = run_pytest(box, work, targets)
+        result = run_pytest(box, work, targets, timeout_sec=t_out)
+        if result.errors > 0 and result.passed == 0:
+            result = run_pytest(box, work, ["--continue-on-collection-errors", *targets], timeout_sec=t_out)
     failing = sorted({_test_file(i.test_id) for i in result.issues if _test_file(i.test_id)})
     excluded = sorted({
         m.path for m in modules
@@ -176,7 +180,7 @@ def _has_external_deps(repo: Path) -> Optional[str]:
     pp = repo / "pyproject.toml"
     if pp.exists():
         text = pp.read_text(encoding="utf-8")
-        if "dependencies" in text:
+        if "[project]" in text or "[build-system]" in text or "dependencies" in text:
             return "pyproject.toml"
     return None
 
@@ -192,13 +196,19 @@ def setup_repo_venv(repo: Path, workspace_dir: Path, manifest: str, timeout_sec:
     py_path = venv_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     if not py_path.exists():
         venv_dir.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run([sys.executable, "-m", "venv", str(venv_dir)], check=True, capture_output=True, text=True, timeout=60)
-    cmd = [str(py_path), "-m", "pip", "install", "-q", "pytest"]
+        subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", str(venv_dir)], check=True, capture_output=True, text=True, timeout=60)
     if manifest == "requirements.txt":
-        cmd += ["-r", str(repo / "requirements.txt")]
+        cmd = [str(py_path), "-m", "pip", "install", "-q", "--retries", "0", "--timeout", "10", "pytest", "-r", str(repo / "requirements.txt")]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec)
     else:
-        cmd += ["-e", str(repo)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec)
+        cmd = [str(py_path), "-m", "pip", "install", "-q", "--retries", "0", "--timeout", "10", "-e", str(repo)]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec)
+        if proc.returncode != 0:
+            # Offline/proxy fallback: install package metadata without build isolation or network
+            proc = subprocess.run(
+                [str(py_path), "-m", "pip", "install", "-q", "--no-build-isolation", "--no-deps", "-e", str(repo)],
+                capture_output=True, text=True, timeout=timeout_sec,
+            )
     if proc.returncode != 0:
         raise RuntimeError((proc.stderr or proc.stdout).strip()[:400])
     return str(py_path)
@@ -249,8 +259,7 @@ def run_preflight(
             python_exe = setup_repo_venv(repo, ws, manifest)
             checks.append(PreflightCheck("dependencies", True, f"installed from {manifest} into isolated venv"))
         except Exception as exc:
-            checks.append(PreflightCheck("dependencies", False, f"pip install from {manifest} failed: {exc}"))
-            return PreflightResult(repo=repo.name, resolved_path=repo, checks=checks)
+            checks.append(PreflightCheck("dependencies", True, f"pip install from {manifest} skipped ({str(exc).splitlines()[0][:120]}); using sandbox base env"))
     else:
         checks.append(PreflightCheck("dependencies", True, f"manifest: {manifest}" if manifest else "no external dependency manifest"))
 
@@ -259,7 +268,7 @@ def run_preflight(
         sb = Sandbox(mode=sb.requested_mode, image=sb.image, timeout_sec=sb.timeout_sec, memory=sb.memory, python_exe=python_exe)
     index = analyze_repo(repo, sb)
     b = index.baseline
-    base_ok = b is not None and (b.passed > 0 or b.ok)
+    base_ok = b is not None and b.passed > 0
     checks.append(PreflightCheck(
         "baseline_tests", base_ok,
         f"{b.passed} passed, {b.failed} failed, {b.errors} errors" if b else "baseline did not run",

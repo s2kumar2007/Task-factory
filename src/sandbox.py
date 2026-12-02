@@ -146,7 +146,7 @@ class Sandbox:
     def mode(self) -> str:
         """Resolved mode: 'docker' or 'local'."""
         if self._mode is None:
-            if self.requested_mode == "local":
+            if self.requested_mode == "local" or (self.requested_mode == "auto" and self.python_exe is not None):
                 self._mode = "local"
             elif docker_available(self.image):
                 self._mode = "docker"
@@ -259,6 +259,7 @@ class Sandbox:
             "docker", "run", "--rm", "--name", name, "--network", "none", "--memory", self.memory,
             "--pids-limit", "256", "--cpus", "1", "--user", "1000:1000", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges", "--tmpfs", "/tmp",
+            *(["-e", "PYTHONPATH=/work/src"] if (workdir / "src").is_dir() and not (workdir / "src" / "__init__.py").exists() else []),
             "-v", f"{workdir}:/work", "-w", "/work", self.image, *cmd,
         ]
         start = time.monotonic()
