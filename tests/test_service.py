@@ -42,6 +42,8 @@ def test_background_job_lifecycle_and_single_job_guard(tmp_path):
 
     assert job["status"] == "completed", job
     assert job["progress"] == 1.0
+    assert job["elapsed_sec"] >= 0
+    assert job["total_tasks"] >= 1
     assert job["result"]["funnel"]["saved"] >= 1
     log_file = tmp_path / "logs" / "jobs" / f"{jid}.log"
     assert log_file.exists()
@@ -73,3 +75,14 @@ def test_publish_static_report(tmp_path):
     assert idx.exists() and (docs_dir / ".nojekyll").exists() and (docs_dir / "results.json").exists()
     assert any((docs_dir / "tasks").iterdir())
     assert not (docs_dir / "logs").exists() and not (docs_dir / "workspace").exists()
+
+
+def test_save_provider_key_persists_to_env_and_reloads(monkeypatch, tmp_path):
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    env_file = tmp_path / ".env"
+    service.save_provider_key("nvidia", "nvapi-test-123", persist_env=True, env_path=env_file)
+    assert "nvapi-test-123" in env_file.read_text(encoding="utf-8")
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    service.load_local_env(env_path=env_file)
+    import os
+    assert os.environ.get("NVIDIA_API_KEY") == "nvapi-test-123"

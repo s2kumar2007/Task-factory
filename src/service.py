@@ -34,8 +34,42 @@ def _resolve_dir(path: str | Path) -> Path:
     return p if p.is_absolute() else ROOT / p
 
 
+def load_local_env(env_path: Optional[Path] = None) -> None:
+    """Load key=value pairs from git-ignored .env into os.environ if not already set."""
+    p = env_path or (ROOT / ".env")
+    if not p.exists():
+        return
+    for raw in p.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        k, v = k.strip(), v.strip().strip('"').strip("'")
+        if k and v and k not in os.environ:
+            os.environ[k] = v
+
+
+def save_provider_key(provider: str, api_key: str, persist_env: bool = True, env_path: Optional[Path] = None) -> str:
+    """Store provider API key in os.environ (survives browser reloads) and optionally git-ignored .env."""
+    env_var = f"{provider.upper()}_API_KEY"
+    clean = api_key.strip()
+    if not clean:
+        os.environ.pop(env_var, None)
+        return env_var
+    os.environ[env_var] = clean
+    if persist_env:
+        p = env_path or (ROOT / ".env")
+        lines: List[str] = []
+        if p.exists():
+            lines = [ln for ln in p.read_text(encoding="utf-8").splitlines() if not ln.strip().startswith(f"{env_var}=")]
+        lines.append(f"{env_var}={clean}")
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return env_var
+
+
 def environment_check(settings: Optional[Settings] = None) -> Dict[str, Any]:
     """Return runtime environment status (Python, git, Docker, API keys, sandbox mode, disk)."""
+    load_local_env()
     cfg = settings or load_settings()
     sb = Sandbox(mode=cfg.sandbox.mode, image=cfg.sandbox.image, timeout_sec=cfg.sandbox.timeout_sec, memory=cfg.sandbox.memory)
     docker_ok = docker_available(cfg.sandbox.image)
@@ -274,6 +308,12 @@ def start_generation(options: Dict[str, Any]) -> str:
             "status": "running",
             "stage": "starting",
             "progress": 0.0,
+            "started_at": time.monotonic(),
+            "elapsed_sec": 0.0,
+            "eta_sec": None,
+            "completed_tasks": 0,
+            "total_tasks": 0,
+            "detail": "Starting job...",
             "log_lines": [],
             "result": None,
             "error": None,
@@ -319,43 +359,70 @@ def start_generation(options: Dict[str, Any]) -> str:
         with job_log.open("a", encoding="utf-8") as h:
             h.write(clean + "\n")
 
-    def set_stage(stage: str, prog: float) -> None:
+    def on_progress(stage: str, cur: int, total: int, detail: str) -> None:
         with _JOB_LOCK:
-            _JOBS[job_id]["stage"] = stage
-            _JOBS[job_id]["progress"] = prog
+            job = _JOBS[job_id]
+            elapsed = time.monotonic() - job["started_at"]
+            job["elapsed_sec"] = round(elapsed, 1)
+            job["stage"] = stage
+            job["completed_tasks"] = cur
+            job["total_tasks"] = total
+            job["detail"] = _scrub(detail, secrets)
+            if stage == "analyze":
+                job["progress"] = 0.05
+                job["eta_sec"] = None
+            elif stage == "generate":
+                job["progress"] = 0.15
+                job["eta_sec"] = None
+            elif stage == "validate":
+                frac = (cur / total) if total > 0 else 0.0
+                job["progress"] = round(0.15 + 0.75 * frac, 3)
+                job["eta_sec"] = round((elapsed / cur) * (total - cur), 1) if cur > 0 and total > cur else 0.0
+            elif stage == "report":
+                job["progress"] = 0.95
+                job["eta_sec"] = 2.0
 
     def worker() -> None:
         try:
-            set_stage("analyze", 0.1)
+            on_progress("analyze", 0, 1, f"Preflight on {cfg.repo}...")
             log(f"[{job_id}] preflight on {cfg.repo}")
             pre = run_preflight(cfg.repo, ref=ref, settings=cfg)
             if not pre.ok or pre.resolved_path is None:
                 raise RuntimeError("; ".join(f"{c.name}: {c.detail}" for c in pre.checks if not c.passed))
             if cancel_ev.is_set():
                 with _JOB_LOCK:
-                    _JOBS[job_id].update(status="cancelled", stage="cancelled")
+                    _JOBS[job_id].update(status="cancelled", stage="cancelled", detail="Cancelled")
                 return
 
-            set_stage("generate", 0.3)
+            on_progress("generate", 0, n * len(tracks), f"Generating {n * len(tracks)} task(s)...")
             box = Sandbox(mode=cfg.sandbox.mode, image=cfg.sandbox.image, timeout_sec=cfg.sandbox.timeout_sec, memory=cfg.sandbox.memory, python_exe=pre.python_exe)
             llm = LLMClient(cfg.llm.provider, cfg.llm.model, cache=cfg.llm.cache, api_key=api_key)
-            records = run_generation(cfg, llm, box, pre.resolved_path, tasks_dir, results_dir, logs_dir, tracks, n, seed, echo=log)
+            records = run_generation(
+                cfg, llm, box, pre.resolved_path, tasks_dir, results_dir, logs_dir, tracks, n, seed,
+                echo=log, on_progress=on_progress, cancel_check=cancel_ev.is_set,
+            )
             if cancel_ev.is_set():
                 with _JOB_LOCK:
-                    _JOBS[job_id].update(status="cancelled", stage="cancelled")
+                    _JOBS[job_id].update(status="cancelled", stage="cancelled", detail="Cancelled")
                 return
 
-            set_stage("report", 0.9)
+            on_progress("report", len(records), len(records), "Building report...")
             _build_report(results_dir, tasks_dir, logs_dir)
             counts = funnel(records)
             with _JOB_LOCK:
-                _JOBS[job_id].update(status="completed", stage="save", progress=1.0, result={"funnel": counts, "llm_stats": llm.stats})
+                elapsed = round(time.monotonic() - _JOBS[job_id]["started_at"], 1)
+                _JOBS[job_id].update(
+                    status="completed", stage="save", progress=1.0, elapsed_sec=elapsed, eta_sec=0.0,
+                    detail=f"Completed: saved {counts.get('saved', 0)}/{counts.get('generated', 0)} tasks in {elapsed}s",
+                    result={"funnel": counts, "llm_stats": llm.stats},
+                )
             log(f"[{job_id}] done: {counts}")
         except Exception as exc:
             err = _scrub(str(exc), secrets)
             log(f"[{job_id}] error: {err}")
             with _JOB_LOCK:
-                _JOBS[job_id].update(status="failed", error=err)
+                elapsed = round(time.monotonic() - _JOBS[job_id]["started_at"], 1)
+                _JOBS[job_id].update(status="failed", error=err, elapsed_sec=elapsed, eta_sec=0.0, detail=f"Failed: {err}")
 
     t = threading.Thread(target=worker, daemon=True)
     t.start()
@@ -367,7 +434,13 @@ def get_job(job_id: str) -> Dict[str, Any]:
         job = _JOBS.get(job_id)
         if job is None:
             raise KeyError(f"unknown job: {job_id}")
-        return {**job, "log_lines": list(job["log_lines"])}
+        elapsed = round(time.monotonic() - job["started_at"], 1) if job["status"] == "running" else job["elapsed_sec"]
+        return {**job, "elapsed_sec": elapsed, "log_lines": list(job["log_lines"])}
+
+
+def list_jobs() -> List[Dict[str, Any]]:
+    with _JOB_LOCK:
+        return [get_job(jid) for jid in sorted(_JOBS)]
 
 
 def cancel_job(job_id: str) -> bool:

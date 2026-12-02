@@ -90,26 +90,47 @@ def _git_head(repo: Path) -> str:
 def run_generation(
     settings: Settings, llm: LLMClient, box: Sandbox, repo: Path, tasks_dir: Path, results_dir: Path, logs_dir: Path,
     tracks: List[str], n: int, seed: int, echo: Callable[[str], None] = print,
+    on_progress: Optional[Callable[[str, int, int, str], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> List[TaskRecord]:
+    def report(stage: str, cur: int, total: int, msg: str) -> None:
+        if on_progress is not None:
+            on_progress(stage, cur, total, msg)
+
     t0 = time.monotonic()
+    report("analyze", 0, 1, f"Analyzing {repo.name} and running baseline tests...")
     index = analyze_repo(repo, box)
     t_analyze = time.monotonic() - t0
+    if cancel_check and cancel_check():
+        return []
+
     t1 = time.monotonic()
     outcomes: List[GenerationOutcome] = []
     if "A" in tracks:
+        report("generate", 0, n * len(tracks), f"Generating {n} Track A candidate(s)...")
         outcomes += generate_track_a(index, llm, repo, n, seed, max_prompt_chars=settings.generation.max_prompt_chars)
     if "B" in tracks:
+        if cancel_check and cancel_check():
+            return []
+        report("generate", len(outcomes), n * len(tracks), f"Generating {n} Track B candidate(s)...")
         outcomes += generate_track_b(index, llm, repo, n, seed, mode=settings.generation.track_b_mode, box=box)
     t_generate = time.monotonic() - t1
+
     validator = Validator(repo, box, settings.validation)
     bank = TaskBank(tasks_dir, settings.bank.similarity_threshold, layout=settings.package_layout)
     log_path = logs_dir / "repairs.jsonl"
     records: List[TaskRecord] = []
     t_validate = 0.0
-    for outcome in outcomes:
+    total_outcomes = len(outcomes)
+    for idx, outcome in enumerate(outcomes, start=1):
+        if cancel_check and cancel_check():
+            echo("  [cancelled] stopping validation")
+            break
+        report("validate", idx - 1, total_outcomes, f"Validating {idx}/{total_outcomes}: {outcome.task_id}")
         if outcome.candidate is None:
             records.append(TaskRecord(outcome.task_id, outcome.track, outcome.category, 0, "generation_error", "generation", 0, (outcome.error or "")[:200]))
             echo(f"  [gen-error] {outcome.task_id}: {outcome.error}")
+            report("validate", idx, total_outcomes, f"Done {idx}/{total_outcomes}: {outcome.task_id} (generation error)")
             continue
         start = time.monotonic()
         repaired = validate_with_repair(outcome.candidate, validator, llm, settings.generation.max_repair_attempts, log_path)
@@ -120,11 +141,13 @@ def run_generation(
             failure = result.first_failure
             records.append(TaskRecord(cand.task_id, cand.track, cand.category, stage, "discarded", failure.name, attempts, failure.detail.splitlines()[0][:160]))
             echo(f"  [discarded] {cand.task_id}: {failure.name} after {attempts} repair attempt(s)")
+            report("validate", idx, total_outcomes, f"Done {idx}/{total_outcomes}: {cand.task_id} (discarded at {failure.name})")
             continue
         duplicate = bank.check_duplicate(cand)
         if duplicate:
             records.append(TaskRecord(cand.task_id, cand.track, cand.category, stage, "duplicate", "diversity", attempts, duplicate))
             echo(f"  [duplicate] {cand.task_id}: {duplicate}")
+            report("validate", idx, total_outcomes, f"Done {idx}/{total_outcomes}: {cand.task_id} (duplicate)")
             continue
         model_name = settings.llm.model or llm.name
         head_sha = _git_head(repo)
@@ -142,6 +165,7 @@ def run_generation(
         )
         records.append(TaskRecord(cand.task_id, cand.track, cand.category, 5, "saved", None, attempts))
         echo(f"  [saved] {cand.task_id:<52} {meta.difficulty.value:<7} repairs={attempts}")
+        report("validate", idx, total_outcomes, f"Done {idx}/{total_outcomes}: {cand.task_id} (saved)")
     save_generation_log(results_dir, records, tracks, seed)
     from src.report import update_run_summary
     llm_key = f"{settings.llm.provider}:{settings.llm.model or llm.name}"
