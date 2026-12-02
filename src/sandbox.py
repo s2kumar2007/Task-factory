@@ -252,7 +252,8 @@ class Sandbox:
         )
 
     def _run_docker(self, workdir: Path, cmd: List[str], timeout: float) -> RunResult:
-        subprocess.run(["chmod", "-R", "a+rwX", str(workdir)], check=False)  # container user is not the host user
+        if os.name != "nt":
+            subprocess.run(["chmod", "-R", "a+rwX", str(workdir)], check=False)  # container user is not the host user
         name = f"ctf-{uuid.uuid4().hex[:12]}"
         argv = [
             "docker", "run", "--rm", "--name", name, "--network", "none", "--memory", self.memory,
