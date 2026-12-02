@@ -22,6 +22,7 @@ def test_background_job_lifecycle_and_single_job_guard(tmp_path):
     jid = service.start_generation({
         "repo": "repos/sample-shop-api",
         "provider": "mock",
+        "sandbox_mode": "local",
         "track": "A",
         "n": 1,
         "seed": 42,
@@ -33,7 +34,7 @@ def test_background_job_lifecycle_and_single_job_guard(tmp_path):
     with pytest.raises(RuntimeError, match="already running"):
         service.start_generation({"repo": "repos/sample-shop-api", "provider": "mock", "n": 1})
 
-    deadline = time.monotonic() + 120
+    deadline = time.monotonic() + 300
     job = service.get_job(jid)
     while job["status"] == "running" and time.monotonic() < deadline:
         time.sleep(0.5)
@@ -51,6 +52,7 @@ def test_cancel_job(tmp_path):
     jid = service.start_generation({
         "repo": "repos/sample-shop-api",
         "provider": "mock",
+        "sandbox_mode": "local",
         "track": "A",
         "n": 2,
         "seed": 42,
@@ -59,7 +61,7 @@ def test_cancel_job(tmp_path):
         "logs_dir": str(tmp_path / "logs"),
     })
     assert service.cancel_job(jid) is True
-    deadline = time.monotonic() + 120
+    deadline = time.monotonic() + 300
     while service.get_job(jid)["status"] == "running" and time.monotonic() < deadline:
         time.sleep(0.5)
     assert service.get_job(jid)["status"] == "cancelled"

@@ -292,8 +292,15 @@ def start_generation(options: Dict[str, Any]) -> str:
         cfg.seed = int(options["seed"])
     if options.get("no_cache"):
         cfg.llm.cache = False
+    if options.get("sandbox_mode"):
+        cfg.sandbox.mode = str(options["sandbox_mode"])
 
     api_key = options.get("api_key") or None
+    if cfg.llm.provider != "mock" and not api_key and not os.environ.get(f"{cfg.llm.provider.upper()}_API_KEY"):
+        raise RuntimeError(
+            f"Missing API key for '{cfg.llm.provider}'. Enter it in the 'Provider & API Key' tab, "
+            f"set {cfg.llm.provider.upper()}_API_KEY, or choose 'mock' / a provider with a configured key."
+        )
     secrets = [str(api_key)] if api_key else []
     tracks = options.get("tracks") or (["A", "B"] if options.get("track", "both") == "both" else [options["track"]])
     n = int(options.get("n", cfg.generation.n_per_track))

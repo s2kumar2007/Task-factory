@@ -111,8 +111,14 @@ def _render_provider_tab(settings, env) -> None:
     st.session_state.update(provider=provider, model=model, api_key=api_key)
 
 
-def _render_generate_tab(settings) -> None:
+def _render_generate_tab(settings, env) -> None:
     st.subheader("2. Generate & Validate Tasks")
+    prov = st.session_state.get("provider", settings.llm.provider)
+    has_key = prov == "mock" or bool(st.session_state.get("api_key") or env["provider_keys"].get(prov))
+    if not has_key:
+        avail = [k for k, v in env["provider_keys"].items() if v]
+        hint = f" (or switch to {', '.join(avail)} which already has an env key)" if avail else ""
+        st.warning(f"No API key set for `{prov}`. Enter your `{prov.upper()}_API_KEY` in the **Provider & API Key** tab{hint}.")
     c1, c2 = st.columns([1, 1])
     if c1.button("Generate tasks", type="primary"):
         try:
@@ -277,7 +283,7 @@ def render_app() -> None:
             _render_provider_tab(settings, env)
     if "Generate" in mapping:
         with mapping["Generate"]:
-            _render_generate_tab(settings)
+            _render_generate_tab(settings, env)
     if "Task Browser" in mapping:
         with mapping["Task Browser"]:
             _render_browser_tab(settings)
