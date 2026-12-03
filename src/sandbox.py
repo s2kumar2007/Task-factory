@@ -19,6 +19,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -123,6 +124,9 @@ def local_network_isolation() -> bool:
         return False
 
 
+_SANDBOX_SEM = threading.Semaphore(4)
+
+
 # ----------------------------------------------------------------------------- sandbox
 class Sandbox:
     def __init__(
@@ -203,9 +207,10 @@ class Sandbox:
     def run_in_container(self, workdir: Path, cmd: Sequence[str], timeout_sec: Optional[float] = None) -> RunResult:
         """Run `cmd` (use 'python' for the interpreter) in `workdir`, with a timeout."""
         timeout = timeout_sec or self.timeout_sec
-        if self.mode == "docker":
-            return self._run_docker(workdir, list(cmd), timeout)
-        return self._run_local(workdir, list(cmd), timeout)
+        with _SANDBOX_SEM:
+            if self.mode == "docker":
+                return self._run_docker(workdir, list(cmd), timeout)
+            return self._run_local(workdir, list(cmd), timeout)
 
     def _run_local(self, workdir: Path, cmd: List[str], timeout: float) -> RunResult:
         py = self.python_exe or sys.executable
@@ -323,7 +328,11 @@ def parse_junit(xml_path: Path) -> tuple:
     issues: List[TestIssue] = []
     if not xml_path.exists():
         return outcomes, issues
-    for case in ET.parse(xml_path).getroot().iter("testcase"):
+    try:
+        root = ET.parse(xml_path).getroot()
+    except ET.ParseError:
+        return outcomes, issues
+    for case in root.iter("testcase"):
         test_id = f"{case.get('classname', '')}::{case.get('name', '')}"
         bad = case.find("failure")
         err = case.find("error")

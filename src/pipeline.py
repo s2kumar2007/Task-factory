@@ -1,8 +1,10 @@
 """Generate -> validate (with repair) -> diversity filter -> save, and the funnel bookkeeping."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import subprocess
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -122,37 +124,59 @@ def run_generation(
     records: List[TaskRecord] = []
     t_validate = 0.0
     total_outcomes = len(outcomes)
-    for idx, outcome in enumerate(outcomes, start=1):
+    done_lock = threading.Lock()
+    done_count = 0
+
+    def _validate_one(outcome: GenerationOutcome):
+        nonlocal done_count
         if cancel_check and cancel_check():
+            return outcome, None, 0.0
+        if outcome.candidate is None:
+            with done_lock:
+                done_count += 1
+                report("validate", done_count, total_outcomes, f"Done {done_count}/{total_outcomes}: {outcome.task_id} (generation error)")
+            return outcome, None, 0.0
+        start = time.monotonic()
+        repaired = validate_with_repair(outcome.candidate, validator, llm, settings.generation.max_repair_attempts, log_path)
+        dur = time.monotonic() - start
+        with done_lock:
+            done_count += 1
+            state = "ok" if repaired.result.passed else f"failed {repaired.result.first_failure.name}"
+            report("validate", done_count, total_outcomes, f"Validated {done_count}/{total_outcomes}: {outcome.task_id} ({state})")
+        return outcome, repaired, dur
+
+    workers = min(3, total_outcomes) if total_outcomes > 1 else 1
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            validated = list(pool.map(_validate_one, outcomes))
+    else:
+        validated = [_validate_one(o) for o in outcomes]
+
+    for outcome, repaired, dur in validated:
+        if repaired is None and outcome.candidate is not None:
             echo("  [cancelled] stopping validation")
             break
-        report("validate", idx - 1, total_outcomes, f"Validating {idx}/{total_outcomes}: {outcome.task_id}")
         if outcome.candidate is None:
             records.append(TaskRecord(outcome.task_id, outcome.track, outcome.category, 0, "generation_error", "generation", 0, (outcome.error or "")[:200]))
             echo(f"  [gen-error] {outcome.task_id}: {outcome.error}")
-            report("validate", idx, total_outcomes, f"Done {idx}/{total_outcomes}: {outcome.task_id} (generation error)")
             continue
-        start = time.monotonic()
-        repaired = validate_with_repair(outcome.candidate, validator, llm, settings.generation.max_repair_attempts, log_path)
-        t_validate += time.monotonic() - start
+        t_validate += dur
         cand, result, attempts = repaired.candidate, repaired.result, repaired.attempts_used
         stage = stage_of(result)
         if not result.passed:
             failure = result.first_failure
             records.append(TaskRecord(cand.task_id, cand.track, cand.category, stage, "discarded", failure.name, attempts, failure.detail.splitlines()[0][:160]))
             echo(f"  [discarded] {cand.task_id}: {failure.name} after {attempts} repair attempt(s)")
-            report("validate", idx, total_outcomes, f"Done {idx}/{total_outcomes}: {cand.task_id} (discarded at {failure.name})")
             continue
         duplicate = bank.check_duplicate(cand)
         if duplicate:
             records.append(TaskRecord(cand.task_id, cand.track, cand.category, stage, "duplicate", "diversity", attempts, duplicate))
             echo(f"  [duplicate] {cand.task_id}: {duplicate}")
-            report("validate", idx, total_outcomes, f"Done {idx}/{total_outcomes}: {cand.task_id} (duplicate)")
             continue
         model_name = settings.llm.model or llm.name
         head_sha = _git_head(repo)
         meta = build_metadata(
-            cand, result, attempts, time.monotonic() - start, settings,
+            cand, result, attempts, dur, settings,
             packages=index.packages, provider=settings.llm.provider, model=model_name,
             base_commit=head_sha, repo_name=index.repo,
         )
@@ -165,7 +189,6 @@ def run_generation(
         )
         records.append(TaskRecord(cand.task_id, cand.track, cand.category, 5, "saved", None, attempts))
         echo(f"  [saved] {cand.task_id:<52} {meta.difficulty.value:<7} repairs={attempts}")
-        report("validate", idx, total_outcomes, f"Done {idx}/{total_outcomes}: {cand.task_id} (saved)")
     save_generation_log(results_dir, records, tracks, seed)
     from src.report import update_run_summary
     llm_key = f"{settings.llm.provider}:{settings.llm.model or llm.name}"

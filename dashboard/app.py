@@ -99,6 +99,18 @@ def _render_sidebar(settings, env: Dict[str, Any], read_only: bool) -> None:
         st.sidebar.divider()
 
     st.sidebar.caption(f"Python {env['python_version']} | Free disk: {env['disk_free_gb']} GB")
+    if not read_only:
+        sb_opts = ["local", "auto", "docker"] if env["docker_available"] else ["local", "auto"]
+        cur_sb = st.session_state.get("sandbox_mode", "local")
+        st.session_state["sandbox_mode"] = st.sidebar.selectbox(
+            "Sandbox mode", sb_opts, index=sb_opts.index(cur_sb) if cur_sb in sb_opts else 0,
+            help="local is ~10x faster on Windows; docker gives full --network none container isolation.",
+        )
+        val_speed = st.sidebar.selectbox(
+            "Validation speed", ["Fast (2 flaky, 3 mutants)", "Standard (3 flaky, 10 mutants)"],
+            index=0 if st.session_state.get("val_fast", True) else 1,
+        )
+        st.session_state["val_fast"] = val_speed.startswith("Fast")
     st.sidebar.write(f"Git: {'OK' if env['git_available'] else 'MISSING'}")
     if env["docker_available"]:
         st.sidebar.success(f"Sandbox: docker ({env['docker_image']})")
@@ -176,12 +188,16 @@ def _render_generate_section(settings, env: Dict[str, Any]) -> None:
     b1, b2, b3 = st.columns([1.5, 1, 3.5])
     if b1.button("Generate Tasks", type="primary", disabled=is_running or not has_key, use_container_width=True):
         try:
+            val_fast = st.session_state.get("val_fast", True)
             new_jid = service.start_generation({
                 "repo": st.session_state.get("repo_spec", settings.repo),
                 "ref": st.session_state.get("repo_ref") or None,
                 "provider": prov,
                 "model": model or None,
                 "api_key": st.session_state.get("api_key") or os.environ.get(f"{prov.upper()}_API_KEY") or None,
+                "sandbox_mode": st.session_state.get("sandbox_mode", "local"),
+                "flaky_runs": 2 if val_fast else settings.validation.flaky_runs,
+                "mutation_count": 3 if val_fast else settings.validation.mutation_count,
                 "n": st.session_state.get("n_per_track", settings.generation.n_per_track),
                 "track": st.session_state.get("track", "both"),
                 "track_b_mode": st.session_state.get("track_b_mode", settings.generation.track_b_mode),
@@ -272,9 +288,11 @@ def _render_results_and_benchmark(settings, env: Dict[str, Any], read_only: bool
             prov = st.session_state.get("provider", settings.llm.provider)
             key = st.session_state.get("api_key") or os.environ.get(f"{prov.upper()}_API_KEY") or ""
             api_keys = {prov: key} if key and prov != "mock" else None
+            eval_cfg = settings.model_copy(deep=True)
+            eval_cfg.sandbox.mode = st.session_state.get("sandbox_mode", "local")
             with st.spinner("Evaluating models on saved tasks..."):
-                service.run_eval(specs, repo_spec=st.session_state.get("repo_spec", settings.repo), ref=st.session_state.get("repo_ref") or None, settings=settings, api_keys=api_keys)
-            service.build_report(settings)
+                service.run_eval(specs, repo_spec=st.session_state.get("repo_spec", settings.repo), ref=st.session_state.get("repo_ref") or None, settings=eval_cfg, api_keys=api_keys)
+            service.build_report(eval_cfg)
             st.rerun()
 
     eval_path = r_dir / "eval.json"
@@ -336,12 +354,14 @@ def _render_tasks_and_proof(settings, read_only: bool) -> None:
 
     if not read_only:
         if st.button("Run Validation Proof (Base -> Patch -> Regression -> Removed)", type="primary"):
+            proof_cfg = settings.model_copy(deep=True)
+            proof_cfg.sandbox.mode = st.session_state.get("sandbox_mode", "local")
             with st.spinner(f"Running 4-step sandbox proof on {chosen}..."):
                 st.session_state["proof_result"] = service.run_demo(
                     task_id=chosen,
                     repo_spec=st.session_state.get("repo_spec", settings.repo),
                     ref=st.session_state.get("repo_ref") or None,
-                    settings=settings,
+                    settings=proof_cfg,
                 )
         proof = st.session_state.get("proof_result")
         if proof and proof.get("task_id") == chosen:

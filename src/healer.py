@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
@@ -53,12 +54,16 @@ def request_repair(cand: Candidate, gate: str, error: str, llm: LLMClient, attem
     return replace(cand, prompt_md=bundle.prompt_md, test_code=finalize_test_code(bundle.test_code))
 
 
+_REPAIR_LOG_LOCK = threading.Lock()
+
+
 def log_repair(path: Optional[Path], record: dict) -> None:
     if path is None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as handle:
-        handle.write(json.dumps(record, sort_keys=True) + "\n")
+    with _REPAIR_LOG_LOCK:
+        with path.open("a") as handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
 
 
 def validate_with_repair(

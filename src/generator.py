@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+from concurrent.futures import ThreadPoolExecutor
 import random
 import re
 from dataclasses import dataclass, field
@@ -328,8 +329,8 @@ def generate_track_a(
 ) -> List[GenerationOutcome]:
     repo = Path(repo).resolve()
     plans = plan_track_a(index, llm, n, seed)
-    outcomes: List[GenerationOutcome] = []
-    for plan in plans:
+
+    def _run_one(plan: Plan) -> GenerationOutcome:
         task_id = make_task_id("A", plan.slot, seed)
         context = {"track": "A", "slot": plan.slot, "repo": str(repo), "seed": seed, "task_id": task_id}
         try:
@@ -338,15 +339,18 @@ def generate_track_a(
             bundle: TaskBundle = validate_bundle(raw, TaskBundle)
             solution_patch = resolve_solution_patch(repo, bundle)
         except (LLMOutputError, LLMError) as exc:
-            outcomes.append(GenerationOutcome(task_id, "A", plan.category, plan.slot, None, str(exc)))
-            continue
+            return GenerationOutcome(task_id, "A", plan.category, plan.slot, None, str(exc))
         candidate = Candidate(
             task_id=task_id, track="A", category=plan.category, slot=plan.slot,
             target_files=patch_paths(solution_patch), prompt_md=bundle.prompt_md,
             solution_patch=solution_patch, test_code=finalize_test_code(bundle.test_code), context=context,
         )
-        outcomes.append(GenerationOutcome(task_id, "A", plan.category, plan.slot, candidate))
-    return outcomes
+        return GenerationOutcome(task_id, "A", plan.category, plan.slot, candidate)
+
+    if len(plans) > 1 and llm.provider.name != "mock":
+        with ThreadPoolExecutor(max_workers=min(4, len(plans))) as pool:
+            return list(pool.map(_run_one, plans))
+    return [_run_one(p) for p in plans]
 
 
 # ------------------------------------------------------------------------------ Track B

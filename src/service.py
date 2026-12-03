@@ -334,6 +334,10 @@ def start_generation(options: Dict[str, Any]) -> str:
         cfg.llm.cache = False
     if options.get("sandbox_mode"):
         cfg.sandbox.mode = str(options["sandbox_mode"])
+    if options.get("flaky_runs") is not None:
+        cfg.validation.flaky_runs = int(options["flaky_runs"])
+    if options.get("mutation_count") is not None:
+        cfg.validation.mutation_count = int(options["mutation_count"])
 
     api_key = options.get("api_key") or None
     if cfg.llm.provider != "mock" and not api_key and not os.environ.get(f"{cfg.llm.provider.upper()}_API_KEY"):

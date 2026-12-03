@@ -116,6 +116,7 @@ def compute_measured_difficulty(records: List[EvalRecord]) -> Dict[str, str]:
 
 def evaluate(models: List[str], tasks_dir: Path, repo: Path, box: Sandbox, seed: int, results_dir: Path,
              echo: Callable[[str], None] = print, price_table: Dict[str, Dict[str, float]] = None) -> Dict[str, object]:
+    from concurrent.futures import ThreadPoolExecutor
     import time
     from src.report import update_run_summary
 
@@ -127,7 +128,11 @@ def evaluate(models: List[str], tasks_dir: Path, repo: Path, box: Sandbox, seed:
     llm_stats: Dict[str, Dict[str, int]] = {}
     for spec in models:
         client = LLMClient.from_spec(spec)
-        rows = [solve_task(client, d, repo, box, seed) for d in task_dirs]
+        if len(task_dirs) > 1:
+            with ThreadPoolExecutor(max_workers=min(4, len(task_dirs))) as pool:
+                rows = list(pool.map(lambda d: solve_task(client, d, repo, box, seed), task_dirs))
+        else:
+            rows = [solve_task(client, d, repo, box, seed) for d in task_dirs]
         records += rows
         llm_stats[spec] = client.stats
         echo(f"  {client.name:<14} Pass@1 = {sum(r.passed for r in rows)}/{len(rows)}")

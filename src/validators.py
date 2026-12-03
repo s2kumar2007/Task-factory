@@ -8,6 +8,7 @@ Gate 3: after solution.patch, the repo's existing tests must PASS.
 from __future__ import annotations
 
 import ast
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import random
 import re
@@ -155,9 +156,10 @@ class Validator:
         """Run test_task.py after the patch several times (fresh workspace each); results must be identical and green."""
         start = time.monotonic()
         runs = max(self.settings.flaky_runs, 2)
+        with ThreadPoolExecutor(max_workers=runs) as pool:
+            outcomes = list(pool.map(lambda _: self._run_test_task(task, apply_solution=True), range(runs)))
         signatures, last = [], None
-        for _ in range(runs):
-            res, error = self._run_test_task(task, apply_solution=True)
+        for res, error in outcomes:
             if res is None:
                 return GateResult("flaky", False, error, time.monotonic() - start)
             signatures.append(res.signature())
@@ -189,15 +191,17 @@ class Validator:
         mutants = mutants[: self.settings.mutation_count]
         if not mutants:
             return GateResult("mutation", True, "no mutable code in the solution; nothing to score", time.monotonic() - start, None)
-        survivors = []
-        for path, source, m in mutants:
+        def _run_mutant(item):
+            path, source, m = item
             with self.box.workspace(self.repo, task.setup_patch or None) as work:
                 self.box.apply_patch(work, task.solution_patch)
                 (work / path).write_text(apply_mutation(source, m))
                 (work / "test_task.py").write_text(task.test_code)
                 res = run_pytest(self.box, work, ["test_task.py"])
-            if res.all_passed:
-                survivors.append(m)
+            return m if res.all_passed else None
+
+        with ThreadPoolExecutor(max_workers=min(4, len(mutants))) as pool:
+            survivors = [m for m in pool.map(_run_mutant, mutants) if m is not None]
         score = (len(mutants) - len(survivors)) / len(mutants)
         ok = score >= self.settings.min_mutation_score
         detail = f"mutation score {score:.2f} ({len(mutants) - len(survivors)}/{len(mutants)} mutants killed)"

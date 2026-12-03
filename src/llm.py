@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -121,6 +122,7 @@ class HTTPProvider:
         self.cache = cache and os.environ.get("LLM_CACHE", "").strip().lower() not in ("0", "false", "no")
         self.cache_dir = Path(cache_dir) if cache_dir is not None else DEFAULT_CACHE_DIR
         self._explicit_api_key = api_key
+        self._lock = threading.Lock()
         self.cache_hits = 0
         self.cache_misses = 0
         self.calls = 0
@@ -145,16 +147,19 @@ class HTTPProvider:
         return self.cache_dir / f"{digest}.json"
 
     def complete_json(self, kind: str, system: str, user: str, context: Dict[str, Any]) -> Dict[str, Any]:
-        self.calls += 1
+        with self._lock:
+            self.calls += 1
         temperature = 0.0
         cache_enabled = self.cache and os.environ.get("LLM_CACHE", "").strip().lower() not in ("0", "false", "no")
         cache_file = self._cache_path(system, user, temperature) if cache_enabled else None
         if cache_file is not None and cache_file.exists():
-            self.cache_hits += 1
+            with self._lock:
+                self.cache_hits += 1
             stored = json.loads(cache_file.read_text(encoding="utf-8"))
             return stored["reply"]
 
-        self.cache_misses += 1
+        with self._lock:
+            self.cache_misses += 1
         key = self._api_key()
         p_tok, c_tok = 0, 0
         if self.name == "gemini":
@@ -194,8 +199,9 @@ class HTTPProvider:
                 text = reply["choices"][0]["message"]["content"]
             except (KeyError, IndexError, TypeError) as exc:
                 raise LLMOutputError(f"unexpected {self.name} reply shape") from exc
-        self.prompt_tokens += p_tok
-        self.completion_tokens += c_tok
+        with self._lock:
+            self.prompt_tokens += p_tok
+            self.completion_tokens += c_tok
         parsed = parse_llm_json(text)
         if cache_file is not None:
             cache_file.parent.mkdir(parents=True, exist_ok=True)
