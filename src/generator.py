@@ -348,8 +348,11 @@ def generate_track_a(
         return GenerationOutcome(task_id, "A", plan.category, plan.slot, candidate)
 
     if len(plans) > 1 and llm.provider.name != "mock":
-        with ThreadPoolExecutor(max_workers=min(4, len(plans))) as pool:
-            return list(pool.map(_run_one, plans))
+        first = _run_one(plans[0])
+        if first.candidate is None and first.error and any(code in first.error for code in ("HTTP 401", "HTTP 403", "HTTP 404", "HTTP 410", "missing API key")):
+            raise LLMError(first.error)
+        with ThreadPoolExecutor(max_workers=min(4, len(plans) - 1)) as pool:
+            return [first, *list(pool.map(_run_one, plans[1:]))]
     return [_run_one(p) for p in plans]
 
 

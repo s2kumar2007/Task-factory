@@ -21,10 +21,10 @@ from src.schemas import ROOT, LLMOutputError, parse_llm_json
 DEFAULT_CACHE_DIR = ROOT / ".cache" / "llm"
 
 DEFAULT_MODELS = {
-    "gemini": "gemini-2.0-flash",
+    "gemini": "gemini-2.5-flash",
     "groq": "llama-3.3-70b-versatile",
     "deepseek": "deepseek-chat",
-    "nvidia": "meta/llama-3.3-70b-instruct",
+    "nvidia": "nvidia/nemotron-3.5-lightning-30b-a3b",
 }
 OPENAI_STYLE_URLS = {
     "groq": "https://api.groq.com/openai/v1/chat/completions",
@@ -54,7 +54,14 @@ def _post_json(url: str, headers: Dict[str, str], payload: Dict[str, Any], timeo
             if exc.code in (429, 500, 502, 503) and attempt < 2:
                 time.sleep(2 * (attempt + 1))
                 continue
-            raise LLMError(f"HTTP {exc.code} from {url.split('?')[0]}") from exc   # never echo headers or keys
+            detail = ""
+            try:
+                body = exc.read().decode("utf-8", errors="ignore").strip()
+                if body:
+                    detail = f" ({body[:180]})"
+            except Exception:
+                pass
+            raise LLMError(f"HTTP {exc.code} from {url.split('?')[0]}{detail}") from exc   # never echo headers or keys
         except urllib.error.URLError as exc:
             raise LLMError(f"network error calling {url.split('?')[0]}: {exc.reason}") from exc
     raise LLMError("unreachable")
@@ -73,12 +80,21 @@ def _get_json(url: str, headers: Dict[str, str], timeout: int = 30) -> Dict[str,
 
 
 def list_provider_models(provider: str) -> List[str]:
-    """Query OpenAI-compatible /v1/models for `provider` when an API key is present."""
+    """Query available model IDs for `provider` when an API key is present."""
     name = provider.lower()
-    if name not in OPENAI_MODEL_URLS:
-        raise LLMError(f"model listing is supported for OpenAI-compatible providers ({', '.join(sorted(OPENAI_MODEL_URLS))}); got '{provider}'")
     env_name = f"{name.upper()}_API_KEY"
     key = os.environ.get(env_name)
+    if name == "gemini":
+        if not key:
+            raise LLMError(f"missing API key: set the {env_name} environment variable")
+        data = _get_json("https://generativelanguage.googleapis.com/v1beta/models", {"x-goog-api-key": key})
+        return sorted(
+            str(m["name"]).replace("models/", "")
+            for m in (data.get("models") or [])
+            if isinstance(m, dict) and "generateContent" in (m.get("supportedGenerationMethods") or [])
+        )
+    if name not in OPENAI_MODEL_URLS:
+        raise LLMError(f"model listing is supported for gemini and OpenAI-compatible providers ({', '.join(sorted(OPENAI_MODEL_URLS))}); got '{provider}'")
     if not key:
         raise LLMError(f"missing API key: set the {env_name} environment variable")
     data = _get_json(OPENAI_MODEL_URLS[name], {"Authorization": f"Bearer {key}"})

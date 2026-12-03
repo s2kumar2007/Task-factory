@@ -19,7 +19,8 @@ import streamlit.components.v1 as components
 
 from src import service
 from src.bank import export_tasks
-from src.llm import DEFAULT_MODELS
+from src.llm import DEFAULT_MODELS, LLMError, list_provider_models
+from src.pipeline import FUNNEL_STAGES
 from src.report import failure_analysis, funnel_counts, load_generation, load_repairs
 from src.sandbox import Sandbox
 from src.schemas import load_settings
@@ -74,6 +75,17 @@ def _render_sidebar(settings, env: Dict[str, Any], read_only: bool) -> None:
 
         if provider != "mock":
             has_key = env["provider_keys"].get(provider, False)
+            if has_key and st.sidebar.button("Load Available Models", use_container_width=True):
+                try:
+                    st.session_state[f"models_{provider}"] = list_provider_models(provider)
+                except LLMError as exc:
+                    st.sidebar.error(str(exc))
+            avail_models = st.session_state.get(f"models_{provider}")
+            if avail_models:
+                picked = st.sidebar.selectbox("Available models", avail_models, index=avail_models.index(model) if model in avail_models else 0)
+                if picked != model:
+                    st.session_state["model"] = picked
+                    st.rerun()
             if has_key:
                 st.sidebar.success(f"{provider.upper()}_API_KEY is saved and active")
             else:
@@ -130,6 +142,8 @@ def _render_repo_and_setup(settings) -> None:
         value=st.session_state.get("repo_spec", settings.repo or "repos/sample-shop-api"),
         placeholder="https://github.com/owner/repo or repos/sample-shop-api",
     )
+    if repo_spec != st.session_state.get("repo_spec"):
+        st.session_state.pop("preflight", None)
     ref = c2.text_input("Git branch / tag / SHA (optional)", value=st.session_state.get("repo_ref", ""))
     st.session_state["repo_spec"] = repo_spec
     st.session_state["repo_ref"] = ref
@@ -156,6 +170,10 @@ def _render_repo_and_setup(settings) -> None:
     st.session_state["seed"] = g4.number_input(
         "Seed", min_value=0, max_value=999999,
         value=int(st.session_state.get("seed", settings.seed)),
+    )
+    st.session_state["clean_bank"] = st.checkbox(
+        "Clear previous tasks & results before generating (recommended when switching repos)",
+        value=bool(st.session_state.get("clean_bank", True)),
     )
 
 
@@ -202,6 +220,7 @@ def _render_generate_section(settings, env: Dict[str, Any]) -> None:
                 "track": st.session_state.get("track", "both"),
                 "track_b_mode": st.session_state.get("track_b_mode", settings.generation.track_b_mode),
                 "seed": st.session_state.get("seed", settings.seed),
+                "clean_bank": st.session_state.get("clean_bank", True),
             })
             st.session_state["job_id"] = new_jid
             st.rerun()
@@ -266,7 +285,7 @@ def _render_results_and_benchmark(settings, env: Dict[str, Any], read_only: bool
             ch1, ch2 = st.columns(2)
             with ch1:
                 st.write("**Validation Funnel**")
-                st.bar_chart(counts)
+                st.table([{"stage": s, "candidates": counts.get(s, 0)} for s in FUNNEL_STAGES])
             with ch2:
                 analysis = failure_analysis(records, load_repairs(l_dir))
                 st.write("**Why Candidates Failed**")
@@ -278,9 +297,14 @@ def _render_results_and_benchmark(settings, env: Dict[str, Any], read_only: bool
         st.info("No generation results yet. Enter a repo above and click **Generate Tasks**.")
 
     st.subheader("Benchmark (Pass@1)")
+    st.caption("Measures what % of your generated tasks an AI model solves on the first try (hidden tests + regression suite).")
     if not read_only:
+        prov = st.session_state.get("provider", settings.llm.provider)
+        mod = st.session_state.get("model", DEFAULT_MODELS.get(prov, "mock"))
+        has_real_key = prov != "mock" and bool(st.session_state.get("api_key") or env["provider_keys"].get(prov) or os.environ.get(f"{prov.upper()}_API_KEY"))
+        default_eval = f"{prov}:{mod}" if has_real_key else "mock-weak,mock-medium,mock-strong"
         b1, b2 = st.columns([3, 1])
-        models_str = b1.text_input("Model specs to evaluate (comma-separated)", value="mock-weak,mock-medium,mock-strong")
+        models_str = b1.text_input("Model specs to evaluate (comma-separated)", value=default_eval)
         b2.write("")
         b2.write("")
         if b2.button("Run Benchmark", use_container_width=True):

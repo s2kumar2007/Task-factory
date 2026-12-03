@@ -353,6 +353,7 @@ def start_generation(options: Dict[str, Any]) -> str:
     tasks_dir = Path(options["tasks_dir"]) if options.get("tasks_dir") else _resolve_dir(cfg.tasks_dir)
     results_dir = Path(options["results_dir"]) if options.get("results_dir") else _resolve_dir(cfg.results_dir)
     logs_dir = Path(options["logs_dir"]) if options.get("logs_dir") else _resolve_dir(cfg.logs_dir)
+    clean_bank = bool(options.get("clean_bank", False))
     job_log = logs_dir / "jobs" / f"{job_id}.log"
     job_log.parent.mkdir(parents=True, exist_ok=True)
 
@@ -399,6 +400,15 @@ def start_generation(options: Dict[str, Any]) -> str:
                 return
 
             on_progress("generate", 0, n * len(tracks), f"Generating {n * len(tracks)} task(s)...")
+            if clean_bank:
+                for folder in (tasks_dir, results_dir):
+                    if folder.exists():
+                        for item in folder.iterdir():
+                            if item.name != ".gitkeep":
+                                shutil.rmtree(item) if item.is_dir() else item.unlink()
+                rep_log = logs_dir / "repairs.jsonl"
+                if rep_log.exists():
+                    rep_log.unlink()
             box = Sandbox(mode=cfg.sandbox.mode, image=cfg.sandbox.image, timeout_sec=cfg.sandbox.timeout_sec, memory=cfg.sandbox.memory, python_exe=pre.python_exe)
             llm = LLMClient(cfg.llm.provider, cfg.llm.model, cache=cfg.llm.cache, api_key=api_key)
             records = run_generation(

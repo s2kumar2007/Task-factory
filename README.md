@@ -165,10 +165,10 @@ All calls go through `src/llm.py`. Provider and keys come from the environment (
 | Provider | Env API key | Example `--models` spec / default model |
 |---|---|---|
 | `mock` | *(none)* | `mock` (offline deterministic library) |
-| `gemini` | `GEMINI_API_KEY` | `gemini:gemini-2.0-flash` |
+| `gemini` | `GEMINI_API_KEY` | `gemini:gemini-2.5-flash` |
 | `groq` | `GROQ_API_KEY` | `groq:llama-3.3-70b-versatile` |
 | `deepseek` | `DEEPSEEK_API_KEY` | `deepseek:deepseek-chat` |
-| `nvidia` | `NVIDIA_API_KEY` | `nvidia:meta/llama-3.3-70b-instruct` |
+| `nvidia` | `NVIDIA_API_KEY` | `nvidia:nvidia/nemotron-3.5-lightning-30b-a3b` |
 
 ```bash
 export LLM_PROVIDER=groq                   # mock | gemini | groq | deepseek | nvidia
@@ -176,7 +176,7 @@ export GROQ_API_KEY=...                    # or GEMINI_API_KEY / DEEPSEEK_API_KE
 export LLM_MODEL=llama-3.3-70b-versatile   # optional (overrides default model)
 python main.py list-models --provider nvidia
 python main.py generate --track both --n 10 --seed 42
-python main.py eval --models groq:llama-3.3-70b-versatile,nvidia:meta/llama-3.3-70b-instruct
+python main.py eval --models groq:llama-3.3-70b-versatile,nvidia:nvidia/nemotron-3.5-lightning-30b-a3b
 ```
 
 The real-provider code paths are covered by unit tests with a fake HTTP transport; they could not be run against the live APIs in the environment this was built in.
