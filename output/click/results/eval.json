@@ -1,0 +1,301 @@
+{
+  "measured_difficulty": {
+    "a--textwrap-new-helper-s42": "easy",
+    "a--utils-validation-s42": "easy",
+    "a-globals-validation-s42": "easy",
+    "a-utils-cross-module-feature-s42": "easy",
+    "a-utils-new-helper-s42": "easy"
+  },
+  "models": {
+    "gemini": {
+      "by_difficulty": {
+        "easy": {
+          "n": 2,
+          "pass_at_1": 1.0,
+          "passed": 2
+        },
+        "hard": {
+          "n": 2,
+          "pass_at_1": 1.0,
+          "passed": 2
+        },
+        "medium": {
+          "n": 1,
+          "pass_at_1": 1.0,
+          "passed": 1
+        }
+      },
+      "by_track": {
+        "A": {
+          "n": 5,
+          "pass_at_1": 1.0,
+          "passed": 5
+        }
+      },
+      "failure_types": {},
+      "n": 5,
+      "pass_at_1": 1.0,
+      "passed": 5
+    },
+    "mock-medium": {
+      "by_difficulty": {
+        "easy": {
+          "n": 2,
+          "pass_at_1": 1.0,
+          "passed": 2
+        },
+        "hard": {
+          "n": 2,
+          "pass_at_1": 0.5,
+          "passed": 1
+        },
+        "medium": {
+          "n": 1,
+          "pass_at_1": 1.0,
+          "passed": 1
+        }
+      },
+      "by_track": {
+        "A": {
+          "n": 5,
+          "pass_at_1": 0.8,
+          "passed": 4
+        }
+      },
+      "failure_types": {
+        "hidden_test_failure": 1
+      },
+      "n": 5,
+      "pass_at_1": 0.8,
+      "passed": 4
+    },
+    "mock-strong": {
+      "by_difficulty": {
+        "easy": {
+          "n": 2,
+          "pass_at_1": 1.0,
+          "passed": 2
+        },
+        "hard": {
+          "n": 2,
+          "pass_at_1": 1.0,
+          "passed": 2
+        },
+        "medium": {
+          "n": 1,
+          "pass_at_1": 0.0,
+          "passed": 0
+        }
+      },
+      "by_track": {
+        "A": {
+          "n": 5,
+          "pass_at_1": 0.8,
+          "passed": 4
+        }
+      },
+      "failure_types": {
+        "patch_apply_error": 1
+      },
+      "n": 5,
+      "pass_at_1": 0.8,
+      "passed": 4
+    },
+    "mock-weak": {
+      "by_difficulty": {
+        "easy": {
+          "n": 2,
+          "pass_at_1": 1.0,
+          "passed": 2
+        },
+        "hard": {
+          "n": 2,
+          "pass_at_1": 0.0,
+          "passed": 0
+        },
+        "medium": {
+          "n": 1,
+          "pass_at_1": 1.0,
+          "passed": 1
+        }
+      },
+      "by_track": {
+        "A": {
+          "n": 5,
+          "pass_at_1": 0.6,
+          "passed": 3
+        }
+      },
+      "failure_types": {
+        "patch_apply_error": 2
+      },
+      "n": 5,
+      "pass_at_1": 0.6,
+      "passed": 3
+    }
+  },
+  "n_tasks": 5,
+  "records": [
+    {
+      "difficulty": "hard",
+      "failure_type": "patch_apply_error",
+      "model": "mock-weak",
+      "passed": false,
+      "task_id": "a--textwrap-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "medium",
+      "failure_type": null,
+      "model": "mock-weak",
+      "passed": true,
+      "task_id": "a--utils-validation-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "easy",
+      "failure_type": null,
+      "model": "mock-weak",
+      "passed": true,
+      "task_id": "a-globals-validation-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "easy",
+      "failure_type": null,
+      "model": "mock-weak",
+      "passed": true,
+      "task_id": "a-utils-cross-module-feature-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "hard",
+      "failure_type": "patch_apply_error",
+      "model": "mock-weak",
+      "passed": false,
+      "task_id": "a-utils-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "hard",
+      "failure_type": null,
+      "model": "mock-medium",
+      "passed": true,
+      "task_id": "a--textwrap-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "medium",
+      "failure_type": null,
+      "model": "mock-medium",
+      "passed": true,
+      "task_id": "a--utils-validation-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "easy",
+      "failure_type": null,
+      "model": "mock-medium",
+      "passed": true,
+      "task_id": "a-globals-validation-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "easy",
+      "failure_type": null,
+      "model": "mock-medium",
+      "passed": true,
+      "task_id": "a-utils-cross-module-feature-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "hard",
+      "failure_type": "hidden_test_failure",
+      "model": "mock-medium",
+      "passed": false,
+      "task_id": "a-utils-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "hard",
+      "failure_type": null,
+      "model": "mock-strong",
+      "passed": true,
+      "task_id": "a--textwrap-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "medium",
+      "failure_type": "patch_apply_error",
+      "model": "mock-strong",
+      "passed": false,
+      "task_id": "a--utils-validation-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "easy",
+      "failure_type": null,
+      "model": "mock-strong",
+      "passed": true,
+      "task_id": "a-globals-validation-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "easy",
+      "failure_type": null,
+      "model": "mock-strong",
+      "passed": true,
+      "task_id": "a-utils-cross-module-feature-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "hard",
+      "failure_type": null,
+      "model": "mock-strong",
+      "passed": true,
+      "task_id": "a-utils-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "hard",
+      "failure_type": null,
+      "model": "gemini",
+      "passed": true,
+      "task_id": "a--textwrap-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "medium",
+      "failure_type": null,
+      "model": "gemini",
+      "passed": true,
+      "task_id": "a--utils-validation-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "easy",
+      "failure_type": null,
+      "model": "gemini",
+      "passed": true,
+      "task_id": "a-globals-validation-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "easy",
+      "failure_type": null,
+      "model": "gemini",
+      "passed": true,
+      "task_id": "a-utils-cross-module-feature-s42",
+      "track": "A"
+    },
+    {
+      "difficulty": "hard",
+      "failure_type": null,
+      "model": "gemini",
+      "passed": true,
+      "task_id": "a-utils-new-helper-s42",
+      "track": "A"
+    }
+  ],
+  "seed": 42
+}

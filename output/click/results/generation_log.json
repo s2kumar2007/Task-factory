@@ -1,0 +1,335 @@
+{
+  "A": [
+    {
+      "category": "edge-case",
+      "failed_check": "gate1",
+      "final_stage": 0,
+      "note": "gate1 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a--compat-edge-case-s42",
+      "track": "A"
+    },
+    {
+      "category": "cross-module-feature",
+      "failed_check": "generation",
+      "final_stage": 0,
+      "note": "solution_edits produced an empty patch",
+      "repair_attempts_used": 0,
+      "status": "generation_error",
+      "task_id": "a--termui-impl-cross-module-feature-s42",
+      "track": "A"
+    },
+    {
+      "category": "new-helper",
+      "failed_check": null,
+      "final_stage": 5,
+      "note": "",
+      "repair_attempts_used": 2,
+      "status": "saved",
+      "task_id": "a--textwrap-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "category": "refactor-with-behavior",
+      "failed_check": "gate3",
+      "final_stage": 2,
+      "note": "gate3 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a--textwrap-refactor-with-behavior-s42",
+      "track": "A"
+    },
+    {
+      "category": "validation",
+      "failed_check": null,
+      "final_stage": 5,
+      "note": "",
+      "repair_attempts_used": 2,
+      "status": "saved",
+      "task_id": "a--utils-validation-s42",
+      "track": "A"
+    },
+    {
+      "category": "new-helper",
+      "failed_check": "review",
+      "final_stage": 4,
+      "note": "removed after review (near-duplicate or non-portable)",
+      "repair_attempts_used": 2,
+      "status": "removed_in_review",
+      "task_id": "a--winconsole-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "category": "cross-module-feature",
+      "failed_check": "generation",
+      "final_stage": 0,
+      "note": "solution_edits[2]: 'search' text must occur exactly once in src/click/shell_completion.py (found 0); copy it verbatim from the file",
+      "repair_attempts_used": 0,
+      "status": "generation_error",
+      "task_id": "a-core-cross-module-feature-s42",
+      "track": "A"
+    },
+    {
+      "category": "new-helper",
+      "failed_check": "gate2",
+      "final_stage": 1,
+      "note": "gate2 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-core-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "category": "edge-case",
+      "failed_check": "gate2",
+      "final_stage": 1,
+      "note": "gate2 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-decorators-edge-case-s42",
+      "track": "A"
+    },
+    {
+      "category": "refactor-with-behavior",
+      "failed_check": "gate2",
+      "final_stage": 1,
+      "note": "gate2 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-decorators-refactor-with-behavior-s42",
+      "track": "A"
+    },
+    {
+      "category": "edge-case",
+      "failed_check": "gate1",
+      "final_stage": 0,
+      "note": "gate1 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-exceptions-edge-case-s42",
+      "track": "A"
+    },
+    {
+      "category": "behavior-change",
+      "failed_check": "mutation",
+      "final_stage": 3,
+      "note": "mutation after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-formatting-behavior-change-s42",
+      "track": "A"
+    },
+    {
+      "category": "cross-module-feature",
+      "failed_check": "generation",
+      "final_stage": 0,
+      "note": "solution_edits[0]: 'search' text must occur exactly once in src/click/formatting.py (found 0); copy it verbatim from the file. The closest text in the file is:",
+      "repair_attempts_used": 0,
+      "status": "generation_error",
+      "task_id": "a-formatting-cross-module-feature-s42",
+      "track": "A"
+    },
+    {
+      "category": "edge-case",
+      "failed_check": "gate1",
+      "final_stage": 0,
+      "note": "gate1 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-formatting-edge-case-s42",
+      "track": "A"
+    },
+    {
+      "category": "edge-case",
+      "failed_check": "review",
+      "final_stage": 4,
+      "note": "removed after review (near-duplicate or non-portable)",
+      "repair_attempts_used": 1,
+      "status": "removed_in_review",
+      "task_id": "a-globals-edge-case-s42",
+      "track": "A"
+    },
+    {
+      "category": "validation",
+      "failed_check": null,
+      "final_stage": 5,
+      "note": "",
+      "repair_attempts_used": 1,
+      "status": "saved",
+      "task_id": "a-globals-validation-s42",
+      "track": "A"
+    },
+    {
+      "category": "behavior-change",
+      "failed_check": "gate2",
+      "final_stage": 1,
+      "note": "gate2 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-parser-behavior-change-s42",
+      "track": "A"
+    },
+    {
+      "category": "cross-module-feature",
+      "failed_check": "gate1",
+      "final_stage": 0,
+      "note": "gate1 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-parser-cross-module-feature-s42",
+      "track": "A"
+    },
+    {
+      "category": "cross-module-feature",
+      "failed_check": "generation",
+      "final_stage": 0,
+      "note": "solution_edits[0]: 'search' text must occur exactly once in src/click/types.py (found 0); copy it verbatim from the file. The closest text in the file is:",
+      "repair_attempts_used": 0,
+      "status": "generation_error",
+      "task_id": "a-shell-completion-cross-module-feature-s42",
+      "track": "A"
+    },
+    {
+      "category": "new-helper",
+      "failed_check": "mutation",
+      "final_stage": 3,
+      "note": "mutation after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-shell-completion-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "category": "cross-module-feature",
+      "failed_check": "gate1",
+      "final_stage": 0,
+      "note": "gate1 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-termui-cross-module-feature-s42",
+      "track": "A"
+    },
+    {
+      "category": "edge-case",
+      "failed_check": "gate2",
+      "final_stage": 1,
+      "note": "gate2 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-termui-edge-case-s42",
+      "track": "A"
+    },
+    {
+      "category": "validation",
+      "failed_check": "gate2",
+      "final_stage": 1,
+      "note": "gate2 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-termui-validation-s42",
+      "track": "A"
+    },
+    {
+      "category": "behavior-change",
+      "failed_check": "mutation",
+      "final_stage": 3,
+      "note": "mutation after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-testing-behavior-change-s42",
+      "track": "A"
+    },
+    {
+      "category": "cross-module-feature",
+      "failed_check": "generation",
+      "final_stage": 0,
+      "note": "solution_edits[0]: 'search' text must occur exactly once in src/click/testing.py (found 0); copy it verbatim from the file. The closest text in the file is:",
+      "repair_attempts_used": 0,
+      "status": "generation_error",
+      "task_id": "a-testing-cross-module-feature-s42",
+      "track": "A"
+    },
+    {
+      "category": "edge-case",
+      "failed_check": "gate2",
+      "final_stage": 1,
+      "note": "gate2 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-testing-edge-case-s42",
+      "track": "A"
+    },
+    {
+      "category": "new-helper",
+      "failed_check": "gate2",
+      "final_stage": 1,
+      "note": "gate2 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-testing-new-helper-s42",
+      "track": "A"
+    },
+    {
+      "category": "refactor-with-behavior",
+      "failed_check": "gate2",
+      "final_stage": 1,
+      "note": "gate2 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-testing-refactor-with-behavior-s42",
+      "track": "A"
+    },
+    {
+      "category": "refactor-with-behavior",
+      "failed_check": "gate1",
+      "final_stage": 0,
+      "note": "gate1 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-types-refactor-with-behavior-s42",
+      "track": "A"
+    },
+    {
+      "category": "behavior-change",
+      "failed_check": "generation",
+      "final_stage": 0,
+      "note": "solution_edits[0]: 'search' text must occur exactly once in src/click/utils.py (found 0); copy it verbatim from the file. The closest text in the file is:",
+      "repair_attempts_used": 0,
+      "status": "generation_error",
+      "task_id": "a-utils-behavior-change-s42",
+      "track": "A"
+    },
+    {
+      "category": "cross-module-feature",
+      "failed_check": null,
+      "final_stage": 5,
+      "note": "",
+      "repair_attempts_used": 2,
+      "status": "saved",
+      "task_id": "a-utils-cross-module-feature-s42",
+      "track": "A"
+    },
+    {
+      "category": "edge-case",
+      "failed_check": "gate1",
+      "final_stage": 0,
+      "note": "gate1 after 2 repair attempt(s)",
+      "repair_attempts_used": 2,
+      "status": "discarded",
+      "task_id": "a-utils-edge-case-s42",
+      "track": "A"
+    },
+    {
+      "category": "new-helper",
+      "failed_check": null,
+      "final_stage": 5,
+      "note": "",
+      "repair_attempts_used": 1,
+      "status": "saved",
+      "task_id": "a-utils-new-helper-s42",
+      "track": "A"
+    }
+  ],
+  "seed": 42
+}

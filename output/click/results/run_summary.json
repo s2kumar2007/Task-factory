@@ -1,0 +1,47 @@
+{
+  "llm": {
+    "gemini:gemini": {
+      "cache_hits": 18,
+      "cache_misses": 134,
+      "calls": 152,
+      "completion_tokens": 143489,
+      "prompt_tokens": 1087041
+    },
+    "gemini:gemini-2.5-flash": {
+      "cache_hits": 2,
+      "cache_misses": 8,
+      "calls": 10,
+      "completion_tokens": 15918,
+      "prompt_tokens": 366491
+    },
+    "mock-medium": {
+      "cache_hits": 0,
+      "cache_misses": 0,
+      "calls": 10,
+      "completion_tokens": 0,
+      "prompt_tokens": 0
+    },
+    "mock-strong": {
+      "cache_hits": 0,
+      "cache_misses": 0,
+      "calls": 10,
+      "completion_tokens": 0,
+      "prompt_tokens": 0
+    },
+    "mock-weak": {
+      "cache_hits": 0,
+      "cache_misses": 0,
+      "calls": 10,
+      "completion_tokens": 0,
+      "prompt_tokens": 0
+    }
+  },
+  "timings": {
+    "analyze": 10.81,
+    "eval": 120.53,
+    "generate": 26.2,
+    "report": 0.53,
+    "total": 184.38,
+    "validate": 26.31
+  }
+}
