@@ -1,0 +1,90 @@
+{
+  "task_id": "jsoncpp-value-diff-tree",
+  "title": "Add Value::diff method to generate structural differences",
+  "category": "interaction",
+  "idea": {
+    "behaviour": "Add `Value Value::diff(const Value& other) const` to `Json::Value`. If `*this == other`, `diff` returns `Value::null`. If both `*this` and `other` are objects, `diff` returns an object containing only differing fields: keys present in `other` but missing in `this` take `other[key]`; keys present in `this` but absent in `other` take `Value::null`; keys present in both take `this[key].diff(other[key])` (omitted if that diff is `Value::null`). For non-equal primitives or non-object types, `diff` returns `other`.",
+    "category": "interaction",
+    "slug": "value-diff-tree",
+    "target_files": [
+      "include/json/value.h",
+      "src/lib_json/json_value.cpp"
+    ],
+    "title": "Add Value::diff method to generate structural differences",
+    "why_realistic": "Computing structural JSON diffs is useful for audit logging, state synchronization, and partial API updates."
+  },
+  "repository": "open-source-parsers/jsoncpp",
+  "base_commit": "8519b8381f3c741ad1421f88237b1deda0b11412",
+  "release_tag": "1.9.8",
+  "language": "C++",
+  "test_runner": "CMake + ctest",
+  "target_files": [
+    "include/json/value.h",
+    "src/lib_json/json_value.cpp"
+  ],
+  "difficulty": "medium",
+  "attempts": 2,
+  "repaired": true,
+  "history": [
+    {
+      "attempt": 0,
+      "stage": "patch",
+      "problem": "the reply could not be turned into a patch: solution_edits[0]: 'search' text must occur exactly once in include/json/value.h (found 0); copy it verbatim from the file. The closest text in the file is:\n```python\n  bool operator==(const Value& other) const;\n  bool operator!=(const Value& other) const;\n  int compare(const Value& other) const;\n\n  const char* asCString() const; ///< Embedded zeroes could cause you trouble!\n#if JSONCPP_USE_SECURE_MEMORY\n  unsigned getCStringLength() const; // Allows you to understand the length of\n                                     // the CString\n```"
+    },
+    {
+      "attempt": 1,
+      "stage": "done",
+      "ok": true,
+      "problem": "",
+      "f2p": 5,
+      "seconds": 30
+    }
+  ],
+  "fail_to_pass_count": 5,
+  "pass_to_pass_count": 130,
+  "mutation_score": 0.8,
+  "mutation": {
+    "flaky_tests": [],
+    "rerun_ok": true,
+    "mutants": [
+      {
+        "id": "m1",
+        "mutation": "src/lib_json/json_value.cpp: `return result;` -> `return !(result);`",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m2",
+        "mutation": "src/lib_json/json_value.cpp: `return nullSingleton();` -> `return !(nullSingleton());`",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m3",
+        "mutation": "src/lib_json/json_value.cpp: `if (isObject() && other.isObject()) {` -> `if (isObject() || other.isObject()) {`",
+        "killed": false,
+        "how": "SURVIVED"
+      },
+      {
+        "id": "m4",
+        "mutation": "src/lib_json/json_value.cpp: `return other;` -> `return !(other);`",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m5",
+        "mutation": "src/lib_json/json_value.cpp: `if (*this == other) {` -> `if (*this != other) {`",
+        "killed": true,
+        "how": "feature test failed"
+      }
+    ],
+    "mutation_score": 0.8
+  },
+  "novelty": {
+    "checked": true,
+    "new_identifiers": [],
+    "found_upstream": []
+  },
+  "provider": "gemini",
+  "model": "gemini-2.5-flash"
+}

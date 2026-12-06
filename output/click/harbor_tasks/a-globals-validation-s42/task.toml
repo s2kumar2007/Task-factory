@@ -1,0 +1,40 @@
+schema_version = "1.4"
+base_commit = "c06d2d0a6aee6bcc50bd8257be2a4a592f4e75d0"
+source = "https://github.com/pallets/click"
+artifacts = []
+
+[task]
+name = "coding-task-factory/a-globals-validation-s42"
+version = "1.0.0"
+description = "validation task for pallets/click"
+keywords = ["click", "validation", "feature-development"]
+
+[metadata]
+repository = "pallets/click"
+repository_url = "https://github.com/pallets/click"
+base_commit = "c06d2d0a6aee6bcc50bd8257be2a4a592f4e75d0"
+license = "BSD-3-Clause"
+task_type = "feature-development"
+category = "validation"
+difficulty = "easy"
+target_files = ["src/click/globals.py"]
+fail_to_pass_count = 1
+pass_to_pass_count = 1436
+generator = "coding-task-factory"
+generator_provider = "gemini"
+generator_model = "gemini-2.5-flash"
+
+[verifier]
+timeout_sec = 900.0
+environment_mode = "shared"
+
+[agent]
+timeout_sec = 1800.0
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 900.0
+os = "linux"
+cpus = 2
+memory_mb = 4096
+workdir = "/app"

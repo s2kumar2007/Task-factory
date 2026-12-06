@@ -728,7 +728,7 @@ def _clean_a(ctx: dict) -> dict:
     """Return the canned Track A bundle for ctx['slot'], diffed against the real repo files."""
     spec = SPEC_BY_SLOT[ctx["slot"]]
     repo = Path(ctx["repo"])
-    before = {p: (repo / p).read_text() for p in spec.files}
+    before = {p: (repo / p).read_text(encoding="utf-8") for p in spec.files}
     after = spec.edit(before)
     patch = "".join(make_diff(p, before[p], after[p]) for p in spec.files)
     return {"prompt_md": spec.prompt, "solution_patch": patch, "test_code": spec.tests}
@@ -1370,7 +1370,7 @@ def mock_solve(ctx: dict) -> dict:
     (It reads the reference patch from the task folder, so the numbers demonstrate the harness, not real model skill.)"""
     model = ctx["model"]
     rates = SOLVE_RATES.get(model, SOLVE_RATES["mock-medium"])
-    patch = (Path(ctx["task_dir"]) / "solution.patch").read_text()
+    patch = (Path(ctx["task_dir"]) / "solution.patch").read_text(encoding="utf-8")
     if _unit("solve", ctx["seed"], model, ctx["task_id"]) < rates[ctx["difficulty"]]:
         return {"patch": patch}
     roll = _unit("mistake", ctx["seed"], model, ctx["task_id"])

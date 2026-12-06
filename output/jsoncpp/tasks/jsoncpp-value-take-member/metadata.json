@@ -1,0 +1,72 @@
+{
+  "task_id": "jsoncpp-value-take-member",
+  "title": "Add Value::take method to extract and remove object members",
+  "category": "new-api",
+  "idea": {
+    "behaviour": "Add a method `Value Value::take(const std::string& key, const Value& defaultValue = Value())` to `Json::Value`. If `this` is an object (`type() == objectValue`) and contains `key`, `take` removes `key` from `this` and returns its former value. If `key` is not found, or if `this` is not an object, `this` is left unmodified and `defaultValue` is returned.",
+    "category": "new-api",
+    "slug": "value-take-member",
+    "target_files": [
+      "include/json/value.h",
+      "src/lib_json/json_value.cpp"
+    ],
+    "title": "Add Value::take method to extract and remove object members",
+    "why_realistic": "Extracting and consuming specific fields from JSON objects without leaving residual keys is a common pattern in API payload parsing."
+  },
+  "repository": "open-source-parsers/jsoncpp",
+  "base_commit": "8519b8381f3c741ad1421f88237b1deda0b11412",
+  "release_tag": "1.9.8",
+  "language": "C++",
+  "test_runner": "CMake + ctest",
+  "target_files": [
+    "include/json/value.h",
+    "src/lib_json/json_value.cpp"
+  ],
+  "difficulty": "medium",
+  "attempts": 2,
+  "repaired": true,
+  "history": [
+    {
+      "attempt": 0,
+      "stage": "patch",
+      "problem": "the reply could not be turned into a patch: solution_edits[0]: 'search' text must occur exactly once in include/json/value.h (found 0); copy it verbatim from the file. The closest text in the file is:\n```python\n  bool removeMember(const char* key, Value* removed);\n  /// Same as removeMember(String const& key, Value* removed)\n  bool removeMember(const char* begin, const char* end, Value* removed);\n  /** \\brief Remove the indexed array element.\n   *\n   *  O(n) expensive operations.\n   *  Update 'removed' iff removed.\n   *  \\return true if removed (no exceptions)\n```"
+    },
+    {
+      "attempt": 1,
+      "stage": "done",
+      "ok": true,
+      "problem": "",
+      "f2p": 7,
+      "seconds": 35
+    }
+  ],
+  "fail_to_pass_count": 7,
+  "pass_to_pass_count": 130,
+  "mutation_score": 1.0,
+  "mutation": {
+    "flaky_tests": [],
+    "rerun_ok": true,
+    "mutants": [
+      {
+        "id": "m1",
+        "mutation": "src/lib_json/json_value.cpp: `return defaultValue;` -> `return !(defaultValue);`",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m2",
+        "mutation": "src/lib_json/json_value.cpp: `return removed;` -> `return !(removed);`",
+        "killed": true,
+        "how": "feature test failed"
+      }
+    ],
+    "mutation_score": 1.0
+  },
+  "novelty": {
+    "checked": true,
+    "new_identifiers": [],
+    "found_upstream": []
+  },
+  "provider": "gemini",
+  "model": "gemini-3-flash-preview"
+}

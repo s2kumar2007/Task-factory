@@ -1,0 +1,4 @@
+[
+  "test_task.py::test_validate_sentinel_invalid",
+  "test_task.py::test_validate_sentinel_valid"
+]

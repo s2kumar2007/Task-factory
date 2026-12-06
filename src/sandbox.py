@@ -113,6 +113,16 @@ def docker_available(image: str = "coding-task-factory-sandbox") -> bool:
     return True
 
 
+def docker_available_any() -> bool:
+    """True if the Docker daemon answers (no particular image required)."""
+    if not shutil.which("docker"):
+        return False
+    try:
+        return subprocess.run(["docker", "info"], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 @lru_cache(maxsize=1)
 def local_network_isolation() -> bool:
     """True if `unshare -rn` (new network namespace) works on this machine."""
@@ -125,6 +135,7 @@ def local_network_isolation() -> bool:
 
 
 _SANDBOX_SEM = threading.Semaphore(4)
+DOCKER_STARTUP_GRACE_SEC = 20
 
 
 # ----------------------------------------------------------------------------- sandbox
@@ -136,6 +147,7 @@ class Sandbox:
         timeout_sec: float = 15,
         memory: str = "512m",
         python_exe: Optional[str] = None,
+        regression_timeout_sec: Optional[float] = None,
     ) -> None:
         if mode not in ("docker", "local", "auto"):
             raise ValueError(f"unknown sandbox mode: {mode}")
@@ -144,7 +156,16 @@ class Sandbox:
         self.timeout_sec = timeout_sec
         self.memory = memory
         self.python_exe = python_exe
+        # Time budget for running a repository's whole existing test suite (much larger than one test file).
+        self.regression_timeout_sec = max(timeout_sec, regression_timeout_sec or 8 * timeout_sec)
         self._mode: Optional[str] = None
+
+    @classmethod
+    def from_settings(cls, sandbox_settings, python_exe: Optional[str] = None, mode: Optional[str] = None) -> "Sandbox":
+        """Build a sandbox from a SandboxSettings block (config/settings.yaml)."""
+        s = sandbox_settings
+        return cls(mode=mode or s.mode, image=s.image, timeout_sec=s.timeout_sec, memory=s.memory,
+                   python_exe=python_exe, regression_timeout_sec=getattr(s, "regression_timeout_sec", None))
 
     @property
     def mode(self) -> str:
@@ -223,7 +244,14 @@ class Sandbox:
             "LANG": "C.UTF-8",
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONHASHSEED": "0",
+            # Third-party pytest plugins (langsmith, anyio, pytest-cov, ...) add seconds of startup per run
+            # and are never needed by generated tests.
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
         }
+        if os.name == "nt":  # Windows subprocesses need these to start reliably (sockets, temp dirs, user lookup)
+            for key in ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "USERPROFILE", "USERNAME", "PATHEXT", "COMSPEC"):
+                if os.environ.get(key):
+                    env[key] = os.environ[key]
         if (workdir / "src").is_dir() and not (workdir / "src" / "__init__.py").exists():
             env["PYTHONPATH"] = str(workdir / "src")
         limit = _parse_memory(self.memory)
@@ -235,6 +263,9 @@ class Sandbox:
         start = time.monotonic()
         popen_kwargs: dict = dict(
             cwd=workdir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            # never inherit the parent's stdin: under Streamlit it is an open pipe, and a test that reads
+            # stdin would block forever instead of failing fast
+            stdin=subprocess.DEVNULL,
         )
         if os.name != "nt":
             popen_kwargs["start_new_session"] = True
@@ -263,13 +294,14 @@ class Sandbox:
         argv = [
             "docker", "run", "--rm", "--name", name, "--network", "none", "--memory", self.memory,
             "--pids-limit", "256", "--cpus", "1", "--user", "1000:1000", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges", "--tmpfs", "/tmp",
+            "--security-opt", "no-new-privileges", "--tmpfs", "/tmp", "-e", "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1",
             *(["-e", "PYTHONPATH=/work/src"] if (workdir / "src").is_dir() and not (workdir / "src" / "__init__.py").exists() else []),
             "-v", f"{workdir}:/work", "-w", "/work", self.image, *cmd,
         ]
         start = time.monotonic()
         try:
-            proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+            # Container start-up (slow on Docker Desktop for Windows/Mac) must not eat into the test's time budget.
+            proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout + DOCKER_STARTUP_GRACE_SEC)
             return RunResult(proc.returncode, proc.stdout, proc.stderr, False, time.monotonic() - start, "docker")
         except subprocess.TimeoutExpired as exc:
             subprocess.run(["docker", "kill", name], capture_output=True)
@@ -349,12 +381,22 @@ def parse_junit(xml_path: Path) -> tuple:
     return outcomes, issues
 
 
-def run_pytest(box: Sandbox, workdir: Path, targets: Sequence[str] = (), timeout_sec: Optional[float] = None) -> PytestResult:
-    """Run pytest in the sandbox and summarise the result."""
+def run_pytest(
+    box: Sandbox, workdir: Path, targets: Sequence[str] = (), timeout_sec: Optional[float] = None, retry_on_timeout: bool = True,
+) -> PytestResult:
+    """Run pytest in the sandbox and summarise the result.
+
+    A timeout is retried once with double the budget: on a loaded machine (several sandboxes in parallel,
+    antivirus, a cold disk) a healthy run can exceed the limit, and a spurious timeout would wrongly fail a gate.
+    A genuine hang still times out on the retry.
+    """
     junit = workdir / ".junit.xml"
     junit.unlink(missing_ok=True)
     cmd = ["python", "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider", "--junitxml=.junit.xml", *targets]
     res = box.run_in_container(workdir, cmd, timeout_sec=timeout_sec)
+    if res.timed_out and retry_on_timeout:
+        junit.unlink(missing_ok=True)
+        res = box.run_in_container(workdir, cmd, timeout_sec=2 * (timeout_sec or box.timeout_sec))
     outcomes, issues = parse_junit(junit)
     junit.unlink(missing_ok=True)
     values = list(outcomes.values())

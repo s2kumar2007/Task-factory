@@ -1,0 +1,8 @@
+[
+  "feature::test_merge_array_overwrite",
+  "feature::test_merge_disjoint_objects",
+  "feature::test_merge_non_object_other",
+  "feature::test_merge_non_object_this",
+  "feature::test_merge_overwrite_primitives",
+  "feature::test_merge_recursive_objects"
+]

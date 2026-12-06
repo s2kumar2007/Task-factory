@@ -24,7 +24,7 @@ STAGE_LABELS = ["Generated", "Gate 1\nbase fails", "Gate 2\npatch passes", "Gate
 
 def load_generation(results_dir: Path) -> List[dict]:
     path = results_dir / "generation_log.json"
-    data = json.loads(path.read_text()) if path.exists() else {}
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     return [r for track in ("A", "B") for r in data.get(track, [])]
 
 
@@ -34,7 +34,7 @@ def funnel_counts(records: List[dict]) -> Dict[str, int]:
 
 def load_tasks(tasks_dir: Path) -> List[dict]:
     bank = TaskBank(tasks_dir)
-    return [json.loads((d / "metadata.json").read_text()) for d in bank.task_dirs()]
+    return [json.loads((d / "metadata.json").read_text(encoding="utf-8")) for d in bank.task_dirs()]
 
 
 def load_repairs(logs_dir: Path) -> List[dict]:
@@ -232,7 +232,7 @@ def build_report(results_dir: Path, tasks_dir: Path, logs_dir: Optional[Path] = 
     counts = funnel_counts(records)
     analysis = failure_analysis(records, repairs)
     eval_path = results_dir / "eval.json"
-    evaluation: Optional[dict] = json.loads(eval_path.read_text()) if eval_path.exists() else None
+    evaluation: Optional[dict] = json.loads(eval_path.read_text(encoding="utf-8")) if eval_path.exists() else None
     chart_funnel(counts, results_dir / "funnel.png")
     chart_diversity(tasks, results_dir / "diversity.png")
     if evaluation:
@@ -365,7 +365,7 @@ def build_report(results_dir: Path, tasks_dir: Path, logs_dir: Optional[Path] = 
         parts.append("<p>No run summary recorded yet.</p>")
     parts.append("</body></html>")
     out = results_dir / "report.html"
-    out.write_text("\n".join(parts))
+    out.write_text("\n".join(parts), encoding="utf-8")
     return out
 
 
@@ -373,7 +373,7 @@ def final_summary(results_dir: Path, tasks_dir: Path) -> str:
     records, tasks = load_generation(results_dir), load_tasks(tasks_dir)
     counts, stats = funnel_counts(records), _stats(tasks)
     eval_path = results_dir / "eval.json"
-    models = json.loads(eval_path.read_text())["models"] if eval_path.exists() else {}
+    models = json.loads(eval_path.read_text(encoding="utf-8"))["models"] if eval_path.exists() else {}
     by_track = {t: sum(1 for x in tasks if x["track"] == t) for t in ("A", "B")}
     lines = [
         "=" * 64, "FINAL SUMMARY",

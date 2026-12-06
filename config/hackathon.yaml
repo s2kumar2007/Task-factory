@@ -1,0 +1,78 @@
+# Innodata AI Hackathon - Track 1 (Coding Task Factory) submission profile.
+#   python main.py --config config/hackathon.yaml run-all --seed 42
+# Rules applied: one of the three allowed repositories at a real release commit (all tests pass),
+# feature-development / behaviour-change tasks only (no bug-fix track, no modified starting repo),
+# 5 distinct tasks, Harbor 0.25 task packages validated with nop (reward 0.0) and oracle (reward 1.0).
+repo: https://github.com/pallets/click@8.3.3     # release tag; base_commit is recorded as the full 40-char hash
+tasks_dir: output/click/tasks
+results_dir: output/click/results
+logs_dir: output/click/logs
+seed: 42
+
+sandbox:
+  mode: local                  # fast validation loop; the final verdict comes from Harbor's Docker runs
+  image: coding-task-factory-sandbox
+  timeout_sec: 30
+  memory: 2g
+  regression_timeout_sec: 240  # click's existing suite (~1400 tests)
+
+llm:
+  provider: gemini             # needs GEMINI_API_KEY (or pick another provider/model in the web UI)
+  model: null                  # null = provider default from src/llm.py
+  cache: true
+  price_per_1m_tokens: {}
+
+generation:
+  tracks: [A]                  # A = feature development / behaviour change. Track B (bug fixes) is out of scope.
+  n_per_track: 5
+  max_repair_attempts: 2
+  max_prompt_chars: 120000     # Gemini has a 1M-token context: show whole click modules (up to ~3,000 lines)
+  track_b_mode: ast
+  oversample: 1.6              # LLM yield is < 100%: generate ~8 candidates for 5 tasks
+  max_rounds: 3                # top up with fresh slots until 5 tasks are saved
+
+validation:
+  flaky_runs: 3
+  mutation_count: 10
+  min_mutation_score: 0.5
+  fast_flaky_runs: 2
+  fast_mutation_count: 3
+  accept_missing_api_track_a: true   # new-feature tests may fail with TypeError/AttributeError before the patch
+
+bank:
+  similarity_threshold: 0.8
+
+repo_source:
+  allowed_hosts: [github.com]
+  max_repo_mb: 200
+  clone_timeout_sec: 180
+
+harbor:
+  enabled: true
+  run_validation: true
+  out_dir: output/click/harbor_tasks
+  jobs_dir: output/click/harbor_jobs
+  org: coding-task-factory
+  base_image: python:3.12-slim
+  workdir: /app
+  cli: null                    # auto: PATH or .venv-harbor (pip install "harbor==0.25.*", Python 3.12+)
+  runner: auto                 # auto | local | docker. Windows: Harbor runs in a container (the native CLI crashes there)
+  runner_image: ctf-harbor-runner:0.25.0   # built from docker/harbor-runner on first use
+  verifier_timeout_sec: 900
+  agent_timeout_sec: 1800
+  build_timeout_sec: 900
+  cpus: 2
+  memory_mb: 4096
+  network_mode: public
+
+benchmark_models: [mock-weak, mock-medium, mock-strong]
+
+package_layout:
+  instruction_file: instruction.md
+  write_prompt_alias: true
+  prompt_alias_file: prompt.md
+  solution_patch_file: solution.patch
+  test_file: test_task.py
+  setup_patch_file: bug.patch
+  metadata_json_file: metadata.json
+  metadata_toml_file: task.toml

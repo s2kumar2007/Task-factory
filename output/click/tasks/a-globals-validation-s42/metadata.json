@@ -1,0 +1,24 @@
+{
+  "task_id": "a-globals-validation-s42",
+  "repo": "pallets/click",
+  "base_commit": "c06d2d0a6aee6bcc50bd8257be2a4a592f4e75d0",
+  "track": "A",
+  "difficulty": "easy",
+  "category": "validation",
+  "target_files": [
+    "src/click/globals.py"
+  ],
+  "provider": "gemini",
+  "model": "gemini-2.5-flash",
+  "bug_origin": null,
+  "validation": {
+    "gate_1_base_fail": true,
+    "gate_2_patch_pass": true,
+    "gate_3_regression_pass": true,
+    "repair_attempts_used": 1,
+    "execution_time_sec": 161.31,
+    "mutation_score": null,
+    "flaky_runs_identical": true,
+    "interface_check_passed": true
+  }
+}

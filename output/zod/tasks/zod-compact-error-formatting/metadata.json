@@ -1,0 +1,91 @@
+{
+  "task_id": "zod-compact-error-formatting",
+  "title": "Add compactError output formatting helper",
+  "category": "output-format",
+  "idea": {
+    "slug": "compact-error-formatting",
+    "title": "Add compactError output formatting helper",
+    "category": "output-format",
+    "target_files": [
+      "packages/zod/src/v4/core/errors.ts"
+    ],
+    "behaviour": "Add a `compactError(error)` helper function that converts a ZodError into a flat key-value record where keys are dot-separated path strings and values are the primary error message string.",
+    "why_realistic": "Provides a clean, simple flat dictionary format ideal for direct UI form binding without complex tree traversal."
+  },
+  "repository": "colinhacks/zod",
+  "base_commit": "e8e206fa33ac5fe7ce20a2beb12d57b1cb3df653",
+  "release_tag": "v4.5.4",
+  "language": "TypeScript",
+  "test_runner": "vitest",
+  "target_files": [
+    "packages/zod/src/v4/core/errors.ts"
+  ],
+  "difficulty": "easy",
+  "attempts": 1,
+  "repaired": false,
+  "history": [
+    {
+      "attempt": 0,
+      "stage": "done",
+      "ok": true,
+      "problem": "",
+      "f2p": 5,
+      "seconds": 152
+    }
+  ],
+  "fail_to_pass_count": 5,
+  "pass_to_pass_count": 5130,
+  "mutation_score": 1.0,
+  "mutation": {
+    "flaky_tests": [],
+    "rerun_ok": true,
+    "mutants": [
+      {
+        "id": "m1",
+        "mutation": "packages/zod/src/v4/core/errors.ts: `const result: Record<string, U> = {};` -> `const result: Record<=string, U> = {};`",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m2",
+        "mutation": "packages/zod/src/v4/core/errors.ts: `export function compactError<T, U>(error: $ZodError<T>, mapper = (issu` -> `export function compactError<T, U>(error: $ZodError<T>=, mapper = (iss`",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m3",
+        "mutation": "packages/zod/src/v4/core/errors.ts: `export function compactError<T>(error: $ZodError<T>): Record<string, s` -> `export function compactError<T>(error: $ZodError<T>): Record<=string, `",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m4",
+        "mutation": "packages/zod/src/v4/core/errors.ts: `return result;` -> `return !(result);`",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m5",
+        "mutation": "packages/zod/src/v4/core/errors.ts: `export function compactError<T, U>(error: $ZodError<T>, mapper?: (issu` -> `export function compactError<=T, U>(error: $ZodError<T>, mapper?: (iss`",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m6",
+        "mutation": "packages/zod/src/v4/core/errors.ts: `if (issue.code === \"invalid_union\" && issue.errors.length) {` -> `if (issue.code === \"invalid_union\" || issue.errors.length) {`",
+        "killed": true,
+        "how": "feature test failed"
+      }
+    ],
+    "mutation_score": 1.0
+  },
+  "novelty": {
+    "checked": true,
+    "new_identifiers": [
+      "compactError"
+    ],
+    "found_upstream": []
+  },
+  "provider": "gemini",
+  "model": "gemini-2.5-flash"
+}

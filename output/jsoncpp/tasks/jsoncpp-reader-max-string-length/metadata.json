@@ -1,0 +1,98 @@
+{
+  "task_id": "jsoncpp-reader-max-string-length",
+  "title": "Add maxStringLength validation limit to CharReaderBuilder",
+  "category": "validation-rule",
+  "idea": {
+    "behaviour": "Add an integer configuration setting `\"maxStringLength\"` to `CharReaderBuilder` (defaulting to `0`, which means unlimited). During parsing, if any JSON string token (key or string scalar value) has a byte length greater than `maxStringLength` (when `maxStringLength > 0`), parsing immediately stops and registers a parse error: `\"String length exceeds maximum allowed limit\"`.",
+    "category": "validation-rule",
+    "slug": "reader-max-string-length",
+    "target_files": [
+      "include/json/json_features.h",
+      "include/json/reader.h",
+      "src/lib_json/json_reader.cpp"
+    ],
+    "title": "Add maxStringLength validation limit to CharReaderBuilder",
+    "why_realistic": "Restricting string token length is essential for memory safety and preventing resource exhaustion attacks when handling untrusted input."
+  },
+  "repository": "open-source-parsers/jsoncpp",
+  "base_commit": "8519b8381f3c741ad1421f88237b1deda0b11412",
+  "release_tag": "1.9.8",
+  "language": "C++",
+  "test_runner": "CMake + ctest",
+  "target_files": [
+    "src/lib_json/json_reader.cpp"
+  ],
+  "difficulty": "easy",
+  "attempts": 2,
+  "repaired": true,
+  "history": [
+    {
+      "attempt": 0,
+      "stage": "patch",
+      "problem": "the reply could not be turned into a patch: solution_edits[6]: 'search' text must occur exactly once in src/lib_json/json_reader.cpp (found 2); copy it verbatim from the file. The closest text in the file is:\n```python\n      // convert Mac EOL\n      normalized += '\\n';\n    } else {\n      normalized += c;\n    }\n  }\n  return normalized;\n}\n```"
+    },
+    {
+      "attempt": 1,
+      "stage": "done",
+      "ok": true,
+      "problem": "",
+      "f2p": 3,
+      "seconds": 20
+    }
+  ],
+  "fail_to_pass_count": 3,
+  "pass_to_pass_count": 130,
+  "mutation_score": 0.0,
+  "mutation": {
+    "flaky_tests": [],
+    "rerun_ok": true,
+    "mutants": [
+      {
+        "id": "m1",
+        "mutation": "src/lib_json/json_reader.cpp: `if (features_.maxStringLength_ > 0 && decoded.size() > features_.maxSt` -> `if (features_.maxStringLength_ > 1 && decoded.size() > features_.maxSt`",
+        "killed": false,
+        "how": "SURVIVED"
+      },
+      {
+        "id": "m2",
+        "mutation": "src/lib_json/json_reader.cpp: `(*settings)[\"maxStringLength\"] = 0;` -> `(*settings)[\"maxStringLength\"] = 1;`",
+        "killed": false,
+        "how": "SURVIVED"
+      },
+      {
+        "id": "m3",
+        "mutation": "src/lib_json/json_reader.cpp: `(*settings)[\"maxStringLength\"] = 0;` -> `(*settings)[\"maxStringLength\"] = 1;`",
+        "killed": false,
+        "how": "SURVIVED"
+      },
+      {
+        "id": "m4",
+        "mutation": "src/lib_json/json_reader.cpp: `(*settings)[\"maxStringLength\"] = 0;` -> `(*settings)[\"maxStringLength\"] = 1;`",
+        "killed": false,
+        "how": "SURVIVED"
+      },
+      {
+        "id": "m5",
+        "mutation": "src/lib_json/json_reader.cpp: `if (features_.maxStringLength_ > 0 && decoded.size() > features_.maxSt` -> `if (features_.maxStringLength_ > 0 || decoded.size() > features_.maxSt`",
+        "killed": false,
+        "how": "SURVIVED"
+      },
+      {
+        "id": "m6",
+        "mutation": "src/lib_json/json_reader.cpp: `return addError(\"String length exceeds maximum allowed limit\", token);` -> `return !(addError(\"String length exceeds maximum allowed limit\", token`",
+        "killed": false,
+        "how": "SURVIVED"
+      }
+    ],
+    "mutation_score": 0.0
+  },
+  "novelty": {
+    "checked": true,
+    "new_identifiers": [
+      "maxStringLength_"
+    ],
+    "found_upstream": []
+  },
+  "provider": "gemini",
+  "model": "gemini-2.5-flash"
+}

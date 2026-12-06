@@ -1,0 +1,94 @@
+{
+  "task_id": "jsoncpp-value-as-bool-string-coercion",
+  "title": "Strict string coercion rules for Value::asBool",
+  "category": "behaviour-change",
+  "idea": {
+    "behaviour": "Change `Value::asBool()` when invoked on a `stringValue`. Instead of returning `true` for any non-empty string, it checks the lowercased string content: returns `true` for `\"true\"`, `\"1\"`, `\"yes\"`, `\"on\"`; returns `false` for `\"false\"`, `\"0\"`, `\"no\"`, `\"off\"`, or `\"\"` (empty string). For any other string value (e.g., `\"hello\"`), `asBool()` throws a `Json::LogicError` with message `\"Cannot convert string to bool\"`.",
+    "category": "behaviour-change",
+    "slug": "value-as-bool-string-coercion",
+    "target_files": [
+      "src/lib_json/json_value.cpp"
+    ],
+    "title": "Strict string coercion rules for Value::asBool",
+    "why_realistic": "Treating arbitrary non-empty strings like 'false' or 'no' as boolean true causes subtle bugs in application config parsing."
+  },
+  "repository": "open-source-parsers/jsoncpp",
+  "base_commit": "8519b8381f3c741ad1421f88237b1deda0b11412",
+  "release_tag": "1.9.8",
+  "language": "C++",
+  "test_runner": "CMake + ctest",
+  "target_files": [
+    "src/lib_json/json_value.cpp"
+  ],
+  "difficulty": "easy",
+  "attempts": 2,
+  "repaired": true,
+  "history": [
+    {
+      "attempt": 0,
+      "stage": "done",
+      "ok": false,
+      "problem": "only 2 feature tests fail on the unmodified repository; at least 3 must exercise the new behaviour. Tests that already pass without the feature: ['feature::other_types_as_bool_unaffected', 'feature::string_invalid_coercion_throws']",
+      "f2p": 2,
+      "seconds": 12
+    },
+    {
+      "attempt": 1,
+      "stage": "done",
+      "ok": true,
+      "problem": "",
+      "f2p": 3,
+      "seconds": 21
+    }
+  ],
+  "fail_to_pass_count": 3,
+  "pass_to_pass_count": 130,
+  "mutation_score": 1.0,
+  "mutation": {
+    "flaky_tests": [],
+    "rerun_ok": true,
+    "mutants": [
+      {
+        "id": "m1",
+        "mutation": "src/lib_json/json_value.cpp: `if (s == \"false\" || s == \"0\" || s == \"no\" || s == \"off\" || s.empty())` -> `if (s == \"false\" || s == \"0\" || s != \"no\" || s == \"off\" || s.empty())`",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m2",
+        "mutation": "src/lib_json/json_value.cpp: `if (s == \"true\" || s == \"1\" || s == \"yes\" || s == \"on\")` -> `if (s == \"true\" || s == \"1\" || s != \"yes\" || s == \"on\")`",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m3",
+        "mutation": "src/lib_json/json_value.cpp: `return false;` -> `return true;`",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m4",
+        "mutation": "src/lib_json/json_value.cpp: `[](unsigned char c) { return static_cast<char>(std::tolower(c)); });` -> `[](unsigned char c) { return static_cast<char>=(std::tolower(c)); });`",
+        "killed": true,
+        "how": "build/compile error"
+      },
+      {
+        "id": "m5",
+        "mutation": "src/lib_json/json_value.cpp: `return true;` -> `return false;`",
+        "killed": true,
+        "how": "feature test failed"
+      }
+    ],
+    "mutation_score": 1.0
+  },
+  "novelty": {
+    "checked": true,
+    "new_identifiers": [
+      "tolower",
+      "transform"
+    ],
+    "found_upstream": []
+  },
+  "provider": "gemini",
+  "model": "gemini-2.5-flash"
+}

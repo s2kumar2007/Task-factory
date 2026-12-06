@@ -1,0 +1,5 @@
+[
+  "feature::string_empty_coercion",
+  "feature::string_false_coercion",
+  "feature::string_true_coercion"
+]

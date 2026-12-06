@@ -1,0 +1,44 @@
+diff --git a/src/click/_textwrap.py b/src/click/_textwrap.py
+--- a/src/click/_textwrap.py
++++ b/src/click/_textwrap.py
+@@ -2,27 +2,13 @@
+ 
+ import collections.abc as cabc
+ import textwrap
++import typing as t
+ from contextlib import contextmanager
+ 
+ 
+ class TextWrapper(textwrap.TextWrapper):
+-    def _handle_long_word(
+-        self,
+-        reversed_chunks: list[str],
+-        cur_line: list[str],
+-        cur_len: int,
+-        width: int,
+-    ) -> None:
+-        space_left = max(width - cur_len, 1)
+-
+-        if self.break_long_words:
+-            last = reversed_chunks[-1]
+-            cut = last[:space_left]
+-            res = last[space_left:]
+-            cur_line.append(cut)
+-            reversed_chunks[-1] = res
+-        elif not cur_line:
+-            cur_line.append(reversed_chunks.pop())
++    def __init__(self, width: int = 70, **kwargs: t.Any) -> None:
++        super().__init__(width=width, **kwargs)
+ 
+     @contextmanager
+     def extra_indent(self, indent: str) -> cabc.Iterator[None]:
+@@ -49,3 +35,9 @@
+             rv.append(f"{indent}{line}")
+ 
+         return "\n".join(rv)
++
++
++def wrap_text(text: str, width: int = 70, **kwargs: t.Any) -> str:
++    """Helper to wrap text using Click's TextWrapper."""
++    w = TextWrapper(width=width, **kwargs)
++    return w.fill(text)

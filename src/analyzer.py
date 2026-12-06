@@ -107,7 +107,7 @@ def source_files(repo: Path) -> List[Path]:
 def run_baseline(repo: Path, box: Sandbox, modules: List[ModuleInfo], test_dir: Optional[str] = None) -> BaselineResult:
     """Run the repo's own tests. A module is excluded when its test file has failures or errors."""
     targets = [test_dir] if test_dir and test_dir != "." else ()
-    t_out = max(box.timeout_sec, 90)
+    t_out = box.regression_timeout_sec
     with box.workspace(repo) as work:
         result = run_pytest(box, work, targets, timeout_sec=t_out)
         if result.errors > 0 and result.passed == 0:
@@ -263,9 +263,9 @@ def run_preflight(
     else:
         checks.append(PreflightCheck("dependencies", True, f"manifest: {manifest}" if manifest else "no external dependency manifest"))
 
-    sb = box or Sandbox(mode=cfg.sandbox.mode, image=cfg.sandbox.image, timeout_sec=cfg.sandbox.timeout_sec, memory=cfg.sandbox.memory, python_exe=python_exe)
+    sb = box or Sandbox.from_settings(cfg.sandbox, python_exe=python_exe)
     if python_exe and sb.python_exe is None:
-        sb = Sandbox(mode=sb.requested_mode, image=sb.image, timeout_sec=sb.timeout_sec, memory=sb.memory, python_exe=python_exe)
+        sb = Sandbox(mode=sb.requested_mode, image=sb.image, timeout_sec=sb.timeout_sec, memory=sb.memory, python_exe=python_exe, regression_timeout_sec=sb.regression_timeout_sec)
     index = analyze_repo(repo, sb)
     b = index.baseline
     base_ok = b is not None and b.passed > 0

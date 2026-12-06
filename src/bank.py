@@ -6,8 +6,6 @@ import shutil
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 
 from src.generator import Candidate
 from src.schemas import PackageLayoutSettings, TaskMetadata
@@ -52,6 +50,8 @@ class TaskBank:
             if sorted(meta.target_files) == sorted(cand.target_files) and meta.category == cand.category:
                 return f"same target files and category as {meta.task_id}"
         if existing:
+            from sklearn.feature_extraction.text import TfidfVectorizer  # lazy: sklearn import costs ~3s
+            from sklearn.metrics.pairwise import cosine_similarity
             matrix = TfidfVectorizer(stop_words="english").fit_transform([p for _, p in existing] + [cand.prompt_md])
             sims = cosine_similarity(matrix[-1], matrix[:-1])[0]
             best = int(sims.argmax())
@@ -138,10 +138,10 @@ def export_tasks(
         with box.workspace(repo, cand.setup_patch or None) as work:
             (work / "test_task.py").write_text(cand.test_code, encoding="utf-8", newline="\n")
             base_res = run_pytest(box, work, ["test_task.py"])
-            reg_base = run_pytest(box, work, reg_targets)
+            reg_base = run_pytest(box, work, reg_targets, timeout_sec=box.regression_timeout_sec)
             if box.apply_patch(work, cand.solution_patch).ok:
                 patched_res = run_pytest(box, work, ["test_task.py"])
-                reg_patched = run_pytest(box, work, reg_targets)
+                reg_patched = run_pytest(box, work, reg_targets, timeout_sec=box.regression_timeout_sec)
                 fail_to_pass = sorted(
                     tid for tid, st in base_res.outcomes.items()
                     if st == "failed" and patched_res.outcomes.get(tid) == "passed"

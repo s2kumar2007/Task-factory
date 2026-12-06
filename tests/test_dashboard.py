@@ -13,3 +13,9 @@ def test_dashboard_imports_and_read_only_flags(monkeypatch):
     assert dash_app.is_read_only() is True
     assert dash_app.visible_sections(True) == ["Results & Benchmark", "Saved Tasks"]
     assert dash_app.visible_tabs(True) == ["Results & Benchmark", "Saved Tasks"]
+
+
+def test_provider_labels_cover_every_registered_provider():
+    from src.llm import PROVIDERS
+    labels = [dash_app.provider_label(p) for p in PROVIDERS]
+    assert all(labels) and len(set(labels)) == len(PROVIDERS)

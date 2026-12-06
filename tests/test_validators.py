@@ -112,3 +112,19 @@ def test_load_task_dir_roundtrip(good, tmp_path):
     loaded = load_task_dir(tmp_path)
     assert loaded.solution_patch == good.solution_patch and loaded.setup_patch == ""
     assert VALIDATOR.run_gates(loaded).passed
+
+
+def test_track_a_accepts_missing_api_errors_but_track_b_does_not(good):
+    """A new-feature test may hit API that does not exist yet (TypeError/AttributeError): a valid fail-to-pass for Track A."""
+    code = finalize_test_code("def test_x():\n    int('1', unknown_new_flag=True)\n")
+    assert gates(replace(good, test_code=code, track="A"))[1].get("gate1").passed
+    status, result = gates(replace(good, test_code=code, track="B"))
+    assert status == {"gate1": False} and "non-assertion error" in result.first_failure.detail
+    strict = Validator(REPO, BOX, VALIDATOR.settings.model_copy(update={"accept_missing_api_track_a": False}))
+    assert not strict.gate1(replace(good, test_code=code, track="A")).passed
+
+
+def test_name_error_still_fails_gate1_for_track_a(good):
+    code = finalize_test_code("def test_x():\n    undefined_helper()\n")
+    status, result = gates(replace(good, test_code=code, track="A"))
+    assert status == {"gate1": False}

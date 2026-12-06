@@ -1,0 +1,33 @@
+diff --git a/include/json/value.h b/include/json/value.h
+--- a/include/json/value.h
++++ b/include/json/value.h
+@@ -628,6 +628,11 @@
+   bool removeMember(const char* key, Value* removed);
+   /// Same as removeMember(String const& key, Value* removed)
+   bool removeMember(const char* begin, const char* end, Value* removed);
++  /// \brief Remove and return the named member.
++  ///
++  /// If the object has a member named key, it is removed and returned.
++  /// Otherwise, defaultValue is returned.
++  Value take(const String& key, const Value& defaultValue = Value());
+   /** \brief Remove the indexed array element.
+    *
+    *  O(n) expensive operations.
+diff --git a/src/lib_json/json_value.cpp b/src/lib_json/json_value.cpp
+--- a/src/lib_json/json_value.cpp
++++ b/src/lib_json/json_value.cpp
+@@ -1279,6 +1279,14 @@
+ }
+ bool Value::removeMember(String const& key, Value* removed) {
+   return removeMember(key.data(), key.data() + key.length(), removed);
++}
++
++Value Value::take(const String& key, const Value& defaultValue) {
++  Value removed;
++  if (removeMember(key, &removed)) {
++    return removed;
++  }
++  return defaultValue;
+ }
+ 
+ void Value::removeMember(const char* key) {

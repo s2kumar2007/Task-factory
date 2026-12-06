@@ -1,0 +1,72 @@
+{
+  "task_id": "zod-parse-abort-early-option",
+  "title": "Add abortEarly option to parse configurations",
+  "category": "new-option",
+  "idea": {
+    "slug": "parse-abort-early-option",
+    "title": "Add abortEarly option to parse configurations",
+    "category": "new-option",
+    "target_files": [
+      "packages/zod/src/v4/core/parse.ts",
+      "packages/zod/src/v4/core/schemas.ts"
+    ],
+    "behaviour": "Add an `abortEarly?: boolean` flag to parse options which causes the validator to short-circuit and throw or return immediately upon encountering the first validation issue in an object or array.",
+    "why_realistic": "Optimizes performance for large payloads when full error aggregation is unnecessary."
+  },
+  "repository": "colinhacks/zod",
+  "base_commit": "e8e206fa33ac5fe7ce20a2beb12d57b1cb3df653",
+  "release_tag": "v4.5.4",
+  "language": "TypeScript",
+  "test_runner": "vitest",
+  "target_files": [
+    "packages/zod/src/v4/core/schemas.ts"
+  ],
+  "difficulty": "easy",
+  "attempts": 1,
+  "repaired": false,
+  "history": [
+    {
+      "attempt": 0,
+      "stage": "done",
+      "ok": true,
+      "problem": "",
+      "f2p": 4,
+      "seconds": 177
+    }
+  ],
+  "fail_to_pass_count": 4,
+  "pass_to_pass_count": 5130,
+  "mutation_score": 1.0,
+  "mutation": {
+    "flaky_tests": [],
+    "rerun_ok": true,
+    "mutants": [
+      {
+        "id": "m1",
+        "mutation": "packages/zod/src/v4/core/schemas.ts: `if (jit && fastEnabled && ctx?.async === false && ctx.jitless !== true` -> `if (jit || fastEnabled && ctx?.async === false && ctx.jitless !== true`",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m2",
+        "mutation": "packages/zod/src/v4/core/schemas.ts: `if (ctx?.abortEarly && payload.issues.length > 0) {` -> `if (ctx?.abortEarly && payload.issues.length > 1) {`",
+        "killed": true,
+        "how": "feature test failed"
+      },
+      {
+        "id": "m3",
+        "mutation": "packages/zod/src/v4/core/schemas.ts: `if (ctx?.abortEarly && payload.issues.length > 0) {` -> `if (ctx?.abortEarly && payload.issues.length > 1) {`",
+        "killed": true,
+        "how": "feature test failed"
+      }
+    ],
+    "mutation_score": 1.0
+  },
+  "novelty": {
+    "checked": true,
+    "new_identifiers": [],
+    "found_upstream": []
+  },
+  "provider": "gemini",
+  "model": "gemini-2.5-flash"
+}

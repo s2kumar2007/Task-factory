@@ -6,8 +6,6 @@ import json
 from pathlib import Path
 from typing import Callable, Dict, List
 
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 
 from src.analyzer import detect_test_dir, source_files
 from src.bank import TaskBank
@@ -25,10 +23,12 @@ or {"files": {"<path>": "<complete new file content>"}}. Do not modify tests."""
 
 def relevant_files(work: Path, prompt: str, k: int = TOP_K_FILES) -> Dict[str, str]:
     """The k source files most similar to the task description (TF-IDF), as path -> content."""
-    files = {p.relative_to(work).as_posix(): p.read_text() for p in source_files(work) if p.name != "__init__.py"}
+    files = {p.relative_to(work).as_posix(): p.read_text(encoding="utf-8") for p in source_files(work) if p.name != "__init__.py"}
     if len(files) <= k:
         return files
     paths = sorted(files)
+    from sklearn.feature_extraction.text import TfidfVectorizer  # lazy: sklearn import costs ~3s
+    from sklearn.metrics.pairwise import cosine_similarity
     matrix = TfidfVectorizer(stop_words="english", token_pattern=r"[A-Za-z_]{3,}").fit_transform([prompt] + [files[p] for p in paths])
     sims = cosine_similarity(matrix[0], matrix[1:])[0]
     ranked = sorted(zip(sims, paths), key=lambda x: (-x[0], x[1]))[:k]
@@ -36,9 +36,9 @@ def relevant_files(work: Path, prompt: str, k: int = TOP_K_FILES) -> Dict[str, s
 
 
 def solve_task(client: LLMClient, task_dir: Path, repo: Path, box: Sandbox, seed: int) -> EvalRecord:
-    meta = TaskMetadata.model_validate_json((task_dir / "metadata.json").read_text())
-    setup = (task_dir / "bug.patch").read_text() if (task_dir / "bug.patch").exists() else None
-    prompt = (task_dir / "prompt.md").read_text()
+    meta = TaskMetadata.model_validate_json((task_dir / "metadata.json").read_text(encoding="utf-8"))
+    setup = (task_dir / "bug.patch").read_text(encoding="utf-8") if (task_dir / "bug.patch").exists() else None
+    prompt = (task_dir / "prompt.md").read_text(encoding="utf-8")
 
     def record(passed: bool, failure: str = None) -> EvalRecord:
         return EvalRecord(task_id=meta.task_id, model=client.name, track=meta.track, difficulty=meta.difficulty, passed=passed, failure_type=failure)
@@ -52,7 +52,7 @@ def solve_task(client: LLMClient, task_dir: Path, repo: Path, box: Sandbox, seed
         except (LLMError, LLMOutputError):
             return record(False, "model_error")
         if isinstance(reply.get("files"), dict) and not reply.get("patch"):
-            patch = "".join(make_diff(path, (work / path).read_text() if (work / path).exists() else None, str(text))
+            patch = "".join(make_diff(path, (work / path).read_text(encoding="utf-8") if (work / path).exists() else None, str(text))
                             for path, text in reply["files"].items())
         else:
             patch = str(reply.get("patch") or "")
@@ -62,14 +62,14 @@ def solve_task(client: LLMClient, task_dir: Path, repo: Path, box: Sandbox, seed
             return record(False, "forbidden_path")
         if not box.apply_patch(work, patch).ok:
             return record(False, "patch_apply_error")
-        (work / "test_task.py").write_text((task_dir / "test_task.py").read_text())
+        (work / "test_task.py").write_text((task_dir / "test_task.py").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
         hidden = run_pytest(box, work, ["test_task.py"])
         if hidden.timed_out:
             return record(False, "timeout")
         if not hidden.all_passed:
             return record(False, "hidden_test_failure")
         test_dir = detect_test_dir(repo)
-        regression = run_pytest(box, work, [test_dir] if test_dir and test_dir != "." else ())
+        regression = run_pytest(box, work, [test_dir] if test_dir and test_dir != "." else (), timeout_sec=box.regression_timeout_sec)
         if regression.timed_out:
             return record(False, "timeout")
         if not regression.all_passed:
@@ -144,6 +144,6 @@ def evaluate(models: List[str], tasks_dir: Path, repo: Path, box: Sandbox, seed:
         "records": [json.loads(r.model_dump_json()) for r in records],
     }
     results_dir.mkdir(parents=True, exist_ok=True)
-    (results_dir / "eval.json").write_text(json.dumps(output, indent=2, sort_keys=True))
+    (results_dir / "eval.json").write_text(json.dumps(output, indent=2, sort_keys=True), encoding="utf-8")
     update_run_summary(results_dir, timings={"eval": time.monotonic() - t0}, llm_stats=llm_stats, price_table=price_table)
     return output

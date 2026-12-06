@@ -86,3 +86,48 @@ def test_save_provider_key_persists_to_env_and_reloads(monkeypatch, tmp_path):
     service.load_local_env(env_path=env_file)
     import os
     assert os.environ.get("NVIDIA_API_KEY") == "nvapi-test-123"
+
+
+def test_list_jobs_does_not_deadlock():
+    """list_jobs() used to call get_job() while holding the same non-reentrant lock (UI hung after a reload)."""
+    import threading
+
+    fake_id = "deadlock-check"
+    with service._JOB_LOCK:
+        service._JOBS[fake_id] = {
+            "job_id": fake_id, "status": "completed", "stage": "save", "progress": 1.0, "started_at": time.monotonic(),
+            "elapsed_sec": 1.0, "eta_sec": 0.0, "completed_tasks": 0, "total_tasks": 0, "detail": "", "log_lines": ["x"],
+            "result": None, "error": None,
+        }
+    try:
+        out: list = []
+        t = threading.Thread(target=lambda: out.append(service.list_jobs()), daemon=True)
+        t.start()
+        t.join(timeout=5)
+        assert not t.is_alive(), "list_jobs() deadlocked"
+        assert any(j["job_id"] == fake_id for j in out[0])
+    finally:
+        with service._JOB_LOCK:
+            service._JOBS.pop(fake_id, None)
+
+
+def test_environment_check_can_skip_docker_probe():
+    env = service.environment_check(check_docker=False)
+    assert env["docker_available"] is None and env["sandbox_mode"] in ("docker", "local")
+
+
+def test_local_repos_are_discovered_not_hardcoded(tmp_path):
+    good = tmp_path / "alpha"
+    (good / "tests").mkdir(parents=True)
+    (good / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    (good / "tests" / "test_mod.py").write_text("def test_x():\n    assert True\n", encoding="utf-8")
+    (tmp_path / "no-tests").mkdir()
+    (tmp_path / "no-tests" / "a.py").write_text("y = 2\n", encoding="utf-8")
+    found = service.local_repos(tmp_path)
+    assert [r["name"] for r in found] == ["alpha"]
+
+
+def test_provider_keys_follow_the_llm_registry():
+    from src.llm import PROVIDERS
+    env = service.environment_check(check_docker=False)
+    assert set(env["provider_keys"]) == set(PROVIDERS) - {"mock"}

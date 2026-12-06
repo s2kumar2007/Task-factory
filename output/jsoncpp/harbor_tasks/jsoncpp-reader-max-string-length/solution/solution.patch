@@ -1,0 +1,64 @@
+diff --git a/src/lib_json/json_reader.cpp b/src/lib_json/json_reader.cpp
+--- a/src/lib_json/json_reader.cpp
++++ b/src/lib_json/json_reader.cpp
+@@ -857,6 +857,7 @@
+   bool allowSpecialFloats_;
+   bool skipBom_;
+   size_t stackLimit_;
++  size_t maxStringLength_;
+ }; // OurFeatures
+ 
+ OurFeatures OurFeatures::all() { return {}; }
+@@ -1707,6 +1708,12 @@
+         return addError("Control character in string", token, current - 1);
+       decoded += c;
+     }
++    if (features_.maxStringLength_ > 0 && decoded.size() > features_.maxStringLength_) {
++      return addError("String length exceeds maximum allowed limit", token);
++    }
++  }
++  if (features_.maxStringLength_ > 0 && decoded.size() > features_.maxStringLength_) {
++    return addError("String length exceeds maximum allowed limit", token);
+   }
+   return true;
+ }
+@@ -1907,6 +1914,7 @@
+   features.rejectDupKeys_ = settings_["rejectDupKeys"].asBool();
+   features.allowSpecialFloats_ = settings_["allowSpecialFloats"].asBool();
+   features.skipBom_ = settings_["skipBom"].asBool();
++  features.maxStringLength_ = static_cast<size_t>(settings_["maxStringLength"].asUInt());
+   return new OurCharReader(collectComments, features);
+ }
+ 
+@@ -1924,6 +1932,7 @@
+       "rejectDupKeys",
+       "allowSpecialFloats",
+       "skipBom",
++      "maxStringLength",
+   };
+   for (auto si = settings_.begin(); si != settings_.end(); ++si) {
+     auto key = si.name();
+@@ -1954,6 +1963,7 @@
+   (*settings)["rejectDupKeys"] = true;
+   (*settings)["allowSpecialFloats"] = false;
+   (*settings)["skipBom"] = true;
++  (*settings)["maxStringLength"] = 0;
+   //! [CharReaderBuilderStrictMode]
+ }
+ // static
+@@ -1971,6 +1981,7 @@
+   (*settings)["rejectDupKeys"] = false;
+   (*settings)["allowSpecialFloats"] = false;
+   (*settings)["skipBom"] = true;
++  (*settings)["maxStringLength"] = 0;
+   //! [CharReaderBuilderDefaults]
+ }
+ // static
+@@ -1987,6 +1998,7 @@
+   (*settings)["rejectDupKeys"] = false;
+   (*settings)["allowSpecialFloats"] = false;
+   (*settings)["skipBom"] = false;
++  (*settings)["maxStringLength"] = 0;
+   //! [CharReaderBuilderECMA404Mode]
+ }
+ 

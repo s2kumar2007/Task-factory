@@ -1,0 +1,7 @@
+[
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > compactError flattens simple object errors with dot-separated paths",
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > compactError handles array indices in paths",
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > compactError handles root / form-level errors",
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > compactError supports custom mapper function",
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > src/v4/classic/tests/task-feature.test.ts compactError supports custom mapper function"
+]

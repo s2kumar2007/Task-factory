@@ -1,0 +1,7 @@
+[
+  "feature::test_diff_different_primitives",
+  "feature::test_diff_equal_objects",
+  "feature::test_diff_equal_primitives",
+  "feature::test_diff_non_object_types",
+  "feature::test_diff_object_changes"
+]

@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 from src.analyzer import PreflightResult, detect_test_dir, run_preflight as _run_preflight
 from src.bank import TaskBank
 from src.evaluator import evaluate as _evaluate
-from src.llm import LLMClient
+from src.llm import PROVIDERS, LLMClient, api_key_env
 from src.pipeline import FUNNEL_STAGES, funnel, run_generation
 from src.repo_source import resolve_repo
 from src.report import build_report as _build_report, funnel_counts, load_generation, update_run_summary
@@ -51,7 +51,7 @@ def load_local_env(env_path: Optional[Path] = None) -> None:
 
 def save_provider_key(provider: str, api_key: str, persist_env: bool = True, env_path: Optional[Path] = None) -> str:
     """Store provider API key in os.environ (survives browser reloads) and optionally git-ignored .env."""
-    env_var = f"{provider.upper()}_API_KEY"
+    env_var = api_key_env(provider)
     clean = api_key.strip()
     if not clean:
         os.environ.pop(env_var, None)
@@ -67,23 +67,51 @@ def save_provider_key(provider: str, api_key: str, persist_env: bool = True, env
     return env_var
 
 
-def environment_check(settings: Optional[Settings] = None) -> Dict[str, Any]:
-    """Return runtime environment status (Python, git, Docker, API keys, sandbox mode, disk)."""
+def environment_check(settings: Optional[Settings] = None, check_docker: bool = True) -> Dict[str, Any]:
+    """Return runtime environment status (Python, git, Docker, API keys, sandbox mode, disk).
+
+    `check_docker=False` skips the Docker probe (two `docker` CLI calls that can take 10-20 s on a cold
+    Docker Desktop); `docker_available` is then None and `sandbox_mode` reflects the configured mode.
+    """
     load_local_env()
     cfg = settings or load_settings()
-    sb = Sandbox(mode=cfg.sandbox.mode, image=cfg.sandbox.image, timeout_sec=cfg.sandbox.timeout_sec, memory=cfg.sandbox.memory)
-    docker_ok = docker_available(cfg.sandbox.image)
+    docker_ok: Optional[bool] = docker_available(cfg.sandbox.image) if check_docker else None
+    if docker_ok is None:
+        resolved_mode = cfg.sandbox.mode if cfg.sandbox.mode != "auto" else "local"
+    else:
+        sb = Sandbox.from_settings(cfg.sandbox)
+        resolved_mode = sb.mode
     disk = shutil.disk_usage(ROOT)
-    keys = {p: bool(os.environ.get(f"{p.upper()}_API_KEY")) for p in ("gemini", "groq", "deepseek", "nvidia")}
+    keys = {p: bool(os.environ.get(api_key_env(p))) for p in PROVIDERS if p != "mock"}
     return {
         "python_version": platform.python_version(),
         "git_available": shutil.which("git") is not None,
         "docker_available": docker_ok,
         "docker_image": cfg.sandbox.image,
-        "sandbox_mode": sb.mode,
+        "sandbox_mode": resolved_mode,
         "provider_keys": keys,
         "disk_free_gb": round(disk.free / (1024 ** 3), 2),
     }
+
+
+def local_repos(repos_dir: Optional[Path] = None) -> List[Dict[str, str]]:
+    """Discover local example repositories (sub-folders of repos/ that contain Python code and tests).
+
+    Returned as [{"name", "path"}] with `path` relative to the project root when possible, for the web UI's quick picks.
+    """
+    base = repos_dir or (ROOT / "repos")
+    found: List[Dict[str, str]] = []
+    if not base.is_dir():
+        return found
+    for d in sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith((".", "_"))):
+        if not any(d.rglob("*.py")) or detect_test_dir(d) is None:
+            continue
+        try:
+            rel = d.resolve().relative_to(ROOT).as_posix()
+        except ValueError:
+            rel = str(d)
+        found.append({"name": d.name, "path": rel})
+    return found
 
 
 def run_preflight(
@@ -168,7 +196,7 @@ def run_demo(
         raise FileNotFoundError(f"task not found: {task_dir}")
     task = load_task_dir(task_dir, layout=cfg.package_layout)
     repo = resolve_repo(repo_spec or cfg.repo, workspace_dir=ROOT / "workspace", ref=ref, settings=cfg.repo_source)
-    box = Sandbox(mode=cfg.sandbox.mode, image=cfg.sandbox.image, timeout_sec=cfg.sandbox.timeout_sec, memory=cfg.sandbox.memory)
+    box = Sandbox.from_settings(cfg.sandbox)
     test_dir = detect_test_dir(repo)
 
     steps: List[Dict[str, Any]] = []
@@ -186,7 +214,7 @@ def run_demo(
         g2 = run_pytest(box, work, ["test_task.py"])
         steps.append({"name": "2. Patched repo (Gate 2)", "passed": g2.all_passed, "label": "PASS" if g2.all_passed else "FAIL", "detail": f"{g2.passed} passed"})
 
-        g3 = run_pytest(box, work, [test_dir] if test_dir and test_dir != "." else ())
+        g3 = run_pytest(box, work, [test_dir] if test_dir and test_dir != "." else (), timeout_sec=box.regression_timeout_sec)
         steps.append({"name": "3. Existing suite (Gate 3)", "passed": g3.all_passed, "label": "PASS" if g3.all_passed else "FAIL", "detail": f"{g3.passed} passed"})
 
         rev_file = work.parent / f"rev-{uuid.uuid4().hex}.patch"
@@ -220,12 +248,12 @@ def run_eval(
 ) -> Dict[str, Any]:
     cfg = settings or load_settings()
     repo = resolve_repo(repo_spec or cfg.repo, workspace_dir=ROOT / "workspace", ref=ref, settings=cfg.repo_source)
-    box = Sandbox(mode=cfg.sandbox.mode, image=cfg.sandbox.image, timeout_sec=cfg.sandbox.timeout_sec, memory=cfg.sandbox.memory)
+    box = Sandbox.from_settings(cfg.sandbox)
     old_env: Dict[str, Optional[str]] = {}
     if api_keys:
         for prov, val in api_keys.items():
             if val:
-                env_k = f"{prov.upper()}_API_KEY"
+                env_k = api_key_env(prov)
                 old_env[env_k] = os.environ.get(env_k)
                 os.environ[env_k] = val
     try:
@@ -285,6 +313,54 @@ def publish_static_report(settings: Optional[Settings] = None, docs_dir: Optiona
     return out / "index.html"
 
 
+def harbor_export(
+    settings: Optional[Settings] = None,
+    repo_spec: Optional[str] = None,
+    ref: Optional[str] = None,
+    run_validation: bool = True,
+    echo: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    """Export saved feature tasks as Harbor packages and run the nop/oracle validation matrix.
+
+    Returns {"packages": [...], "validation": [...], "cli": path|None, "out_dir": str}; validation rows are also
+    written to <results_dir>/harbor_validation.json.
+    """
+    from src.harbor_export import export_harbor, find_harbor_cli, merge_validation, validate_packages
+
+    cfg = settings or load_settings()
+    repo = resolve_repo(repo_spec or cfg.repo, workspace_dir=ROOT / "workspace", ref=ref, settings=cfg.repo_source)
+    out_dir = _resolve_dir(cfg.harbor.out_dir)
+    feature_tracks = [t for t in cfg.generation.tracks if t == "A"] or ["A"]
+    packages = export_harbor(_resolve_dir(cfg.tasks_dir), repo, out_dir, cfg.harbor, cfg.package_layout,
+                             tracks=feature_tracks, echo=echo)
+    result: Dict[str, Any] = {"packages": [p.name for p in packages], "validation": [], "cli": None, "out_dir": str(out_dir)}
+    if run_validation and packages:
+        cli = find_harbor_cli(cfg.harbor.cli, cfg.harbor.runner, cfg.harbor.runner_image, echo=echo)
+        result["cli"] = cli
+        if cli is None:
+            echo('harbor CLI not found: pip install "harbor==0.25.*" (Python 3.12+) or set harbor.cli in the profile')
+        else:
+            rows = validate_packages(packages, _resolve_dir(cfg.harbor.jobs_dir), cli, echo=echo)
+            result["validation"] = merge_validation(_resolve_dir(cfg.results_dir) / "harbor_validation.json", rows, out_dir)
+    return result
+
+
+def load_harbor_validation(settings: Optional[Settings] = None) -> List[Dict[str, Any]]:
+    cfg = settings or load_settings()
+    p = _resolve_dir(cfg.results_dir) / "harbor_validation.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def list_profiles() -> List[str]:
+    """Settings profiles available in config/ (relative paths), the default first."""
+    found = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "config").glob("*.yaml"))
+    default = "config/settings.yaml"
+    return ([default] if default in found else []) + [f for f in found if f != default]
+
+
 # ----------------------------------------------------------------------------- background jobs
 def _scrub(text: str, secrets: List[str]) -> str:
     out = text
@@ -319,7 +395,7 @@ def start_generation(options: Dict[str, Any]) -> str:
             "error": None,
         }
 
-    cfg = load_settings()
+    cfg = load_settings(_resolve_dir(options["config"])) if options.get("config") else load_settings()
     if options.get("repo"):
         cfg.repo = str(options["repo"])
     if options.get("provider"):
@@ -340,13 +416,15 @@ def start_generation(options: Dict[str, Any]) -> str:
         cfg.validation.mutation_count = int(options["mutation_count"])
 
     api_key = options.get("api_key") or None
-    if cfg.llm.provider != "mock" and not api_key and not os.environ.get(f"{cfg.llm.provider.upper()}_API_KEY"):
+    if cfg.llm.provider != "mock" and not api_key and not os.environ.get(api_key_env(cfg.llm.provider)):
         raise RuntimeError(
-            f"Missing API key for '{cfg.llm.provider}'. Enter it in the 'Provider & API Key' tab, "
-            f"set {cfg.llm.provider.upper()}_API_KEY, or choose 'mock' / a provider with a configured key."
+            f"Missing API key for '{cfg.llm.provider}'. Save it in the web UI sidebar, "
+            f"set {api_key_env(cfg.llm.provider)}, or choose 'mock' / a provider with a configured key."
         )
     secrets = [str(api_key)] if api_key else []
-    tracks = options.get("tracks") or (["A", "B"] if options.get("track", "both") == "both" else [options["track"]])
+    track_opt = options.get("track")
+    tracks = options.get("tracks") or (list(cfg.generation.tracks) if not track_opt else (["A", "B"] if track_opt == "both" else [track_opt]))
+    harbor_on = bool(options.get("harbor", cfg.harbor.enabled))
     n = int(options.get("n", cfg.generation.n_per_track))
     seed = int(options.get("seed", cfg.seed))
     ref = options.get("ref")
@@ -384,8 +462,11 @@ def start_generation(options: Dict[str, Any]) -> str:
                 job["progress"] = round(0.15 + 0.75 * frac, 3)
                 job["eta_sec"] = round((elapsed / cur) * (total - cur), 1) if cur > 0 and total > cur else 0.0
             elif stage == "report":
+                job["progress"] = 0.92
+                job["eta_sec"] = None
+            elif stage == "harbor":
                 job["progress"] = 0.95
-                job["eta_sec"] = 2.0
+                job["eta_sec"] = None
 
     def worker() -> None:
         try:
@@ -409,7 +490,7 @@ def start_generation(options: Dict[str, Any]) -> str:
                 rep_log = logs_dir / "repairs.jsonl"
                 if rep_log.exists():
                     rep_log.unlink()
-            box = Sandbox(mode=cfg.sandbox.mode, image=cfg.sandbox.image, timeout_sec=cfg.sandbox.timeout_sec, memory=cfg.sandbox.memory, python_exe=pre.python_exe)
+            box = Sandbox.from_settings(cfg.sandbox, python_exe=pre.python_exe)
             llm = LLMClient(cfg.llm.provider, cfg.llm.model, cache=cfg.llm.cache, api_key=api_key)
             records = run_generation(
                 cfg, llm, box, pre.resolved_path, tasks_dir, results_dir, logs_dir, tracks, n, seed,
@@ -423,12 +504,22 @@ def start_generation(options: Dict[str, Any]) -> str:
             on_progress("report", len(records), len(records), "Building report...")
             _build_report(results_dir, tasks_dir, logs_dir)
             counts = funnel(records)
+            harbor_res = None
+            if harbor_on and counts.get("saved", 0) and not cancel_ev.is_set():
+                on_progress("harbor", 0, counts.get("saved", 0), "Exporting Harbor packages and running nop/oracle checks...")
+                hcfg = cfg.model_copy(deep=True)
+                hcfg.tasks_dir, hcfg.results_dir = str(tasks_dir), str(results_dir)
+                try:
+                    harbor_res = harbor_export(hcfg, repo_spec=cfg.repo, ref=ref, run_validation=cfg.harbor.run_validation, echo=log)
+                except Exception as exc:  # export problems must not hide the generated tasks
+                    log(f"[{job_id}] harbor export failed: {_scrub(str(exc), secrets)}")
+                    harbor_res = {"error": _scrub(str(exc), secrets)}
             with _JOB_LOCK:
                 elapsed = round(time.monotonic() - _JOBS[job_id]["started_at"], 1)
                 _JOBS[job_id].update(
                     status="completed", stage="save", progress=1.0, elapsed_sec=elapsed, eta_sec=0.0,
                     detail=f"Completed: saved {counts.get('saved', 0)}/{counts.get('generated', 0)} tasks in {elapsed}s",
-                    result={"funnel": counts, "llm_stats": llm.stats},
+                    result={"funnel": counts, "llm_stats": llm.stats, "harbor": harbor_res},
                 )
             log(f"[{job_id}] done: {counts}")
         except Exception as exc:
@@ -443,26 +534,33 @@ def start_generation(options: Dict[str, Any]) -> str:
     return job_id
 
 
+def _snapshot(job: Dict[str, Any]) -> Dict[str, Any]:
+    """Copy of a job record (caller must hold _JOB_LOCK)."""
+    elapsed = round(time.monotonic() - job["started_at"], 1) if job["status"] == "running" else job["elapsed_sec"]
+    return {**job, "elapsed_sec": elapsed, "log_lines": list(job["log_lines"])}
+
+
 def get_job(job_id: str) -> Dict[str, Any]:
     with _JOB_LOCK:
         job = _JOBS.get(job_id)
         if job is None:
             raise KeyError(f"unknown job: {job_id}")
-        elapsed = round(time.monotonic() - job["started_at"], 1) if job["status"] == "running" else job["elapsed_sec"]
-        return {**job, "elapsed_sec": elapsed, "log_lines": list(job["log_lines"])}
+        return _snapshot(job)
 
 
 def list_jobs() -> List[Dict[str, Any]]:
+    """All jobs, oldest first. (_JOB_LOCK is not re-entrant, so this must not call get_job.)"""
     with _JOB_LOCK:
-        return [get_job(jid) for jid in sorted(_JOBS)]
+        return [_snapshot(j) for j in sorted(_JOBS.values(), key=lambda j: j["started_at"])]
 
 
 def cancel_job(job_id: str) -> bool:
+    """Ask a running job to stop. The worker marks it 'cancelled' once it has actually stopped."""
     with _JOB_LOCK:
         ev = _CANCEL_EVENTS.get(job_id)
         if ev is None:
             return False
         ev.set()
         if _JOBS[job_id]["status"] == "running":
-            _JOBS[job_id]["status"] = "cancelled"
+            _JOBS[job_id]["detail"] = "Cancelling... finishing the current step"
         return True

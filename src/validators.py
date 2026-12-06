@@ -24,6 +24,9 @@ from src.sandbox import PytestResult, Sandbox, run_pytest
 from src.schemas import PackageLayoutSettings, ValidationSettings
 
 ASSERTION_PREFIXES = ("assert", "AssertionError", "Failed:")   # plain assert, assert with message, pytest.fail / DID NOT RAISE
+# Track A (new features): the test may touch API that does not exist yet. These errors mean "feature missing",
+# which is a legitimate fail-to-pass signal (NameError/SyntaxError stay rejected: those are bugs in the test).
+MISSING_API_PREFIXES = ("TypeError", "AttributeError", "ImportError", "NotImplementedError")
 
 
 @dataclass
@@ -53,6 +56,10 @@ class ValidationResult:
 
 def is_assertion_failure(message: str) -> bool:
     return message.strip().startswith(ASSERTION_PREFIXES)
+
+
+def is_missing_api_failure(message: str) -> bool:
+    return message.strip().startswith(MISSING_API_PREFIXES)
 
 
 def load_task_dir(
@@ -96,7 +103,7 @@ class Validator:
                 applied = self.box.apply_patch(work, task.solution_patch)
                 if not applied.ok:
                     return None, f"git apply failed: {applied.stderr.strip() or 'unknown error'}"
-            (work / "test_task.py").write_text(task.test_code)
+            (work / "test_task.py").write_text(task.test_code, encoding="utf-8", newline="\n")
             return run_pytest(self.box, work, ["test_task.py"]), ""
 
     # -- gates ------------------------------------------------------------------------
@@ -113,7 +120,9 @@ class Validator:
         elif res.returncode == 5 or res.failed == 0:
             detail, ok = "pytest collected no failing tests", False
         else:
-            bad = [i for i in res.issues if i.kind == "failure" and not is_assertion_failure(i.message)]
+            lenient = task.track == "A" and self.settings.accept_missing_api_track_a
+            bad = [i for i in res.issues if i.kind == "failure" and not is_assertion_failure(i.message)
+                   and not (lenient and is_missing_api_failure(i.message))]
             if bad:
                 detail, ok = f"{bad[0].test_id} fails with a non-assertion error: {bad[0].message.splitlines()[0] if bad[0].message else '?'}\n{res.tail()}", False
             else:
@@ -137,10 +146,29 @@ class Validator:
             applied = self.box.apply_patch(work, task.solution_patch)
             if not applied.ok:
                 return GateResult("gate3", False, f"git apply failed: {applied.stderr.strip()}", time.monotonic() - start)
-            res = run_pytest(self.box, work, targets)
+            res = run_pytest(self.box, work, targets, timeout_sec=self.box.regression_timeout_sec)
         ok = res.all_passed
-        detail = f"{res.passed} existing test(s) still pass" if ok else f"existing tests fail after the patch:\n{res.tail()}"
+        detail = f"{res.passed} existing test(s) still pass" if ok else self._regression_detail(res)
         return GateResult("gate3", ok, detail, time.monotonic() - start)
+
+    @staticmethod
+    def _regression_detail(res: PytestResult, limit: int = 8) -> str:
+        """Name the existing tests the patch broke (and why), not pytest's progress dots."""
+        if res.timed_out:
+            return f"existing test suite timed out after the patch:\n{res.tail(800)}"
+        broken = [i for i in res.issues if i.kind in ("failure", "error")]
+        if not broken:
+            return f"existing tests fail after the patch:\n{res.tail()}"
+        lines = [f"existing tests fail after the patch ({res.failed} failed, {res.errors} error(s)); the patch must keep them passing:"]
+        for issue in broken[:limit]:
+            msg = (issue.message or "").strip().splitlines()
+            lines.append(f"- {issue.test_id}: {msg[0][:300] if msg else issue.kind}")
+        if len(broken) > limit:
+            lines.append(f"- ... and {len(broken) - limit} more")
+        first = broken[0]
+        if first.message and len(first.message.splitlines()) > 1:
+            lines.append(f"\nFirst failure in full:\n{first.message[-1500:]}")
+        return "\n".join(lines)
 
     def run_gates(self, task: Candidate) -> ValidationResult:
         """Run gates 1-3 in order and stop at the first failure."""
@@ -179,7 +207,7 @@ class Validator:
             if not applied.ok:
                 return GateResult("mutation", False, f"git apply failed: {applied.stderr.strip()}", time.monotonic() - start, 0.0)
             for path, lines in added_lines(task.solution_patch).items():
-                source = (work / path).read_text()
+                source = (work / path).read_text(encoding="utf-8")
                 ranges = function_ranges(ast.parse(source))
                 for m in find_mutations(source, path, ALL_KINDS):
                     in_changed_function = m.function != "<module>" and any(
@@ -195,8 +223,8 @@ class Validator:
             path, source, m = item
             with self.box.workspace(self.repo, task.setup_patch or None) as work:
                 self.box.apply_patch(work, task.solution_patch)
-                (work / path).write_text(apply_mutation(source, m))
-                (work / "test_task.py").write_text(task.test_code)
+                (work / path).write_text(apply_mutation(source, m), encoding="utf-8", newline="\n")
+                (work / "test_task.py").write_text(task.test_code, encoding="utf-8", newline="\n")
                 res = run_pytest(self.box, work, ["test_task.py"])
             return m if res.all_passed else None
 
@@ -218,12 +246,12 @@ class Validator:
             return GateResult("interface", False, "test_task.py has a syntax error", time.monotonic() - start)
         new: set = set()
         with self.box.workspace(self.repo, task.setup_patch or None) as work:
-            before = {p: symbols((work / p).read_text()) if (work / p).exists() else set() for p in patch_files(task.solution_patch)}
+            before = {p: symbols((work / p).read_text(encoding="utf-8")) if (work / p).exists() else set() for p in patch_files(task.solution_patch)}
             applied = self.box.apply_patch(work, task.solution_patch)
             if not applied.ok:
                 return GateResult("interface", False, f"git apply failed: {applied.stderr.strip()}", time.monotonic() - start)
             for path, old in before.items():
-                new |= symbols((work / path).read_text()) - old
+                new |= symbols((work / path).read_text(encoding="utf-8")) - old
         missing = sorted(n for n in new & used if not re.search(rf"\b{re.escape(n)}\b", task.prompt_md))
         ok = not missing
         detail = "all new names used by the tests are specified in prompt.md" if ok else (

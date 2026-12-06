@@ -1,0 +1,44 @@
+schema_version = "1.4"
+base_commit = "e8e206fa33ac5fe7ce20a2beb12d57b1cb3df653"
+source = "https://github.com/colinhacks/zod"
+artifacts = []
+
+[task]
+name = "coding-task-factory/zod-parse-abort-early-option"
+version = "1.0.0"
+description = "Add abortEarly option to parse configurations"
+keywords = ["zod", "new-option", "feature-development", "typescript"]
+
+[metadata]
+repository = "colinhacks/zod"
+repository_url = "https://github.com/colinhacks/zod"
+base_commit = "e8e206fa33ac5fe7ce20a2beb12d57b1cb3df653"
+release_tag = "v4.5.4"
+license = "MIT"
+language = "TypeScript"
+test_runner = "vitest"
+task_type = "feature-development"
+category = "new-option"
+difficulty = "easy"
+target_files = ["packages/zod/src/v4/core/schemas.ts"]
+fail_to_pass_count = 4
+pass_to_pass_count = 5130
+mutation_score = 1.0
+generator = "coding-task-factory"
+generator_provider = "gemini"
+generator_model = "gemini-2.5-flash"
+
+[verifier]
+timeout_sec = 1800.0
+environment_mode = "shared"
+
+[agent]
+timeout_sec = 3600.0
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 1800.0
+os = "linux"
+cpus = 2
+memory_mb = 6144
+workdir = "/app"

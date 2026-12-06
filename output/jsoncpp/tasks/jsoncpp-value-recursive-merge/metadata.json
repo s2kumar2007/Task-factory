@@ -1,0 +1,70 @@
+{
+  "task_id": "jsoncpp-value-recursive-merge",
+  "title": "Add Value::merge method for recursive object merging",
+  "category": "new-api",
+  "idea": {
+    "behaviour": "Add `void Value::merge(const Value& other)` to `Json::Value`. If both `this` and `other` are objects (`objectValue`), keys present in `other` are copied into `this`. If a key exists in both objects and both corresponding values are objects, `merge` is called recursively on those child objects. If the key exists in both but either value is not an object, the value in `this` is overwritten by `other`'s value. If `this` or `other` is not an object, `*this = other` is performed.",
+    "category": "new-api",
+    "slug": "value-recursive-merge",
+    "target_files": [
+      "include/json/value.h",
+      "src/lib_json/json_value.cpp"
+    ],
+    "title": "Add Value::merge method for recursive object merging",
+    "why_realistic": "Merging default configuration objects with user-supplied JSON overrides is a standard requirement for library users."
+  },
+  "repository": "open-source-parsers/jsoncpp",
+  "base_commit": "8519b8381f3c741ad1421f88237b1deda0b11412",
+  "release_tag": "1.9.8",
+  "language": "C++",
+  "test_runner": "CMake + ctest",
+  "target_files": [
+    "include/json/value.h",
+    "src/lib_json/json_value.cpp"
+  ],
+  "difficulty": "medium",
+  "attempts": 1,
+  "repaired": false,
+  "history": [
+    {
+      "attempt": 0,
+      "stage": "done",
+      "ok": true,
+      "problem": "",
+      "f2p": 6,
+      "seconds": 53
+    }
+  ],
+  "fail_to_pass_count": 6,
+  "pass_to_pass_count": 130,
+  "mutation_score": 0.5,
+  "mutation": {
+    "flaky_tests": [],
+    "rerun_ok": true,
+    "mutants": [
+      {
+        "id": "m1",
+        "mutation": "src/lib_json/json_value.cpp: `if (thisVal.isObject() && otherVal.isObject()) {` -> `if (thisVal.isObject() || otherVal.isObject()) {`",
+        "killed": false,
+        "how": "SURVIVED"
+      },
+      {
+        "id": "m2",
+        "mutation": "src/lib_json/json_value.cpp: `if (!isObject() || !other.isObject()) {` -> `if (!isObject() && !other.isObject()) {`",
+        "killed": true,
+        "how": "feature test failed"
+      }
+    ],
+    "mutation_score": 0.5
+  },
+  "novelty": {
+    "checked": true,
+    "new_identifiers": [
+      "otherVal",
+      "thisVal"
+    ],
+    "found_upstream": []
+  },
+  "provider": "gemini",
+  "model": "gemini-3.5-flash"
+}

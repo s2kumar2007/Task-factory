@@ -11,6 +11,7 @@ sandbox:
   image: coding-task-factory-sandbox
   timeout_sec: 15
   memory: 512m
+  regression_timeout_sec: 120   # full existing-suite runs (large repos like click need > timeout_sec)
 
 llm:
   provider: mock
@@ -28,6 +29,8 @@ validation:
   flaky_runs: 3
   mutation_count: 10
   min_mutation_score: 0.5
+  fast_flaky_runs: 2      # web UI "Fast" validation depth
+  fast_mutation_count: 3
 
 bank:
   similarity_threshold: 0.8

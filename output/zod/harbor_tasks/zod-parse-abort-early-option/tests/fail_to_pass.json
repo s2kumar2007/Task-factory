@@ -1,0 +1,6 @@
+[
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > abortEarly option array aborts early on first validation issue",
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > abortEarly option object aborts early on first validation issue",
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > src/v4/classic/tests/task-feature.test.ts abortEarly option array aborts early on first validation issue",
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > src/v4/classic/tests/task-feature.test.ts abortEarly option object aborts early on first validation issue"
+]

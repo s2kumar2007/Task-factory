@@ -127,22 +127,74 @@ def test_real_providers_never_import_mock_library(monkeypatch, tmp_path):
         assert "src.mock_library" not in sys.modules
 
 
-def test_openai_style_retries_without_response_format_on_400(monkeypatch, tmp_path):
-    monkeypatch.setenv("NVIDIA_API_KEY", "nv-key")
-    seen_payloads = []
+def test_openai_style_retries_without_response_format_or_kwargs_on_400(monkeypatch, tmp_path):
+    monkeypatch.setenv("GROQ_API_KEY", "gr-key")
+    seen_groq = []
 
-    def fake_post(url, headers, payload, timeout=90):
-        seen_payloads.append(payload)
+    def fake_post_groq(url, headers, payload, timeout=60):
+        seen_groq.append(payload)
         if "response_format" in payload:
-            raise LLMError("HTTP 400 from https://integrate.api.nvidia.com/v1/chat/completions")
+            raise LLMError("HTTP 400 from https://api.groq.com/openai/v1/chat/completions")
         return {"choices": [{"message": {"content": 'Here is JSON:\n```json\n{"ok": true}\n```'}}]}
 
-    monkeypatch.setattr(llm, "_post_json", fake_post)
-    client = LLMClient("nvidia", cache=False, cache_dir=tmp_path / "c")
-    assert client.complete_json("generate_a", "s", "u") == {"ok": True}
-    assert len(seen_payloads) == 2
-    assert "response_format" in seen_payloads[0]
-    assert "response_format" not in seen_payloads[1]
+    monkeypatch.setattr(llm, "_post_json", fake_post_groq)
+    assert LLMClient("groq", cache=False, cache_dir=tmp_path / "c").complete_json("generate_a", "s", "u") == {"ok": True}
+    assert len(seen_groq) == 2 and "response_format" in seen_groq[0] and "response_format" not in seen_groq[1]
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "nv-key")
+    seen_nvidia = []
+
+    def fake_post_nvidia(url, headers, payload, timeout=60):
+        seen_nvidia.append(payload)
+        if "chat_template_kwargs" in payload:
+            raise LLMError("HTTP 400 from https://integrate.api.nvidia.com/v1/chat/completions")
+        return {"choices": [{"message": {"content": '{"ok": true}'}}]}
+
+    monkeypatch.setattr(llm, "_post_json", fake_post_nvidia)
+    assert LLMClient("nvidia", cache=False, cache_dir=tmp_path / "c2").complete_json("generate_a", "s", "u") == {"ok": True}
+    assert len(seen_nvidia) == 2
+    assert seen_nvidia[0].get("chat_template_kwargs") == {"thinking": False}
+    assert "response_format" in seen_nvidia[0]
+    assert "chat_template_kwargs" not in seen_nvidia[1] and "response_format" not in seen_nvidia[1]
+
+
+def test_post_json_retries_ssl_and_timeout_and_wraps_into_llm_error(monkeypatch):
+    import ssl
+
+    calls = 0
+
+    class FakeResp:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(llm.time, "sleep", lambda *_: None)
+
+    def flaky_ssl_then_ok(req, timeout=60):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ssl.SSLError("DECRYPTION_FAILED_OR_BAD_RECORD_MAC")
+        return FakeResp(b'{"ok": true}')
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", flaky_ssl_then_ok)
+    assert llm._post_json("https://example.test/v1", {}, {}) == {"ok": True}
+    assert calls == 2
+
+    def always_timeout(req, timeout=60):
+        raise TimeoutError("read operation timed out")
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", always_timeout)
+    with pytest.raises(LLMError, match="read timed out"):
+        llm._post_json("https://example.test/v1", {}, {})
 
 
 def test_list_models_cli_with_and_without_key(monkeypatch, capsys):

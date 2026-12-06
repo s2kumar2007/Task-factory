@@ -361,3 +361,142 @@ def test_multifile_categories_and_difficulty(index):
     p3 = make_diff("pkg/c.py", "z = 1\n", "z = 2\n")
     assert estimate_difficulty(p1 + p2, "def test_x(): pass", packages=["pkg"]).value in {"medium", "hard"}
     assert estimate_difficulty(p1 + p2 + p3, "def test_x(): pass", packages=["pkg"]).value == "hard"
+
+
+def test_validate_llm_bundle_strips_meta_keys_and_empty_alt_fields():
+    from src.generator import validate_llm_bundle
+    from src.schemas import LLMOutputError, TaskBundle
+
+    raw = {
+        "task_id": "a-x-s1",
+        "task_category": "new-helper",
+        "target_file": "pkg/mod.py",
+        "tags": ["helper"],
+        "prompt_md": "Implement `f()` returning 1 with full docstring and error checks in pkg/mod.py.",
+        "solution_files": {"pkg/mod.py": "def f():\n    return 1\n"},
+        "solution_patch": "",
+        "test_code": "def test_f():\n    assert 1 == 1\n",
+    }
+    bundle = validate_llm_bundle(raw, TaskBundle)
+    assert bundle.solution_files == {"pkg/mod.py": "def f():\n    return 1\n"} and bundle.solution_patch is None
+
+    patch_only = {
+        "task_category": "edge-case",
+        "prompt_md": "Fix `f()` in pkg/mod.py so negative inputs raise ValueError reliably.",
+        "solution_files": {},
+        "solution_patch": "diff --git a/pkg/mod.py b/pkg/mod.py\n--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1 +1 @@\n-x=1\n+x=2\n",
+        "test_code": "def test_f():\n    assert 1 == 1\n",
+    }
+    bundle2 = validate_llm_bundle(patch_only, TaskBundle)
+    assert bundle2.solution_files is None and bundle2.solution_patch is not None
+
+    with pytest.raises(LLMOutputError):
+        validate_llm_bundle({"prompt_md": "short", "test_code": "def test_f(): pass"}, TaskBundle)
+
+
+def test_splice_buggy_function_preserves_indentation():
+    from src.generator import _splice_buggy_function
+
+    original = "class Box:\n    def get(self, x: int) -> int:\n        return x + 1\n\n    def other(self):\n        return 0\n"
+    spliced = _splice_buggy_function(original, "def get(self, x: int) -> int:\n    return x - 1", 2, 3)
+    assert "    def get(self, x: int) -> int:\n        return x - 1" in spliced
+    assert "    def other(self):" in spliced
+
+
+def test_truncated_large_solution_files_falls_back_to_patch(tmp_path):
+    from src.generator import resolve_solution_patch
+    from src.schemas import LLMOutputError, TaskBundle
+
+    big = "\n".join(f"x_{i} = {i}" for i in range(350)) + "\n"
+    (tmp_path / "big.py").write_text(big, encoding="utf-8")
+    valid_patch = "diff --git a/big.py b/big.py\n--- a/big.py\n+++ b/big.py\n@@ -1 +1 @@\n-x_0 = 0\n+x_0 = 99\n"
+
+    bad_only = TaskBundle(
+        prompt_md="Update big.py `x_0` to equal 99 instead of 0 and preserve all remaining definitions.",
+        solution_files={"big.py": "1: x_0 = 99\n... [349 more lines truncated]\n"},
+        test_code="def test_big():\n    assert True\n",
+    )
+    with pytest.raises(LLMOutputError, match="truncated"):
+        resolve_solution_patch(tmp_path, bad_only)
+
+    with_fallback = TaskBundle(
+        prompt_md="Update big.py `x_0` to equal 99 instead of 0 and preserve all remaining definitions.",
+        solution_files={"big.py": "x_0 = 99\n"},
+        solution_patch=valid_patch,
+        test_code="def test_big():\n    assert True\n",
+    )
+    resolved = resolve_solution_patch(tmp_path, with_fallback)   # re-applied and regenerated with standard context
+    assert "-x_0 = 0\n+x_0 = 99\n" in resolved and resolved.startswith("diff --git a/big.py b/big.py")
+
+
+def test_missing_repo_module_imports_are_added(tmp_path):
+    from src.generator import add_missing_imports, finalize_test_code
+
+    pkg = tmp_path / "src" / "demo"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("")
+    (pkg / "utils.py").write_text("def f():\n    return 1\n")
+    body = "def test_a():\n    assert utils.f() == 1\n    assert demo.utils is utils\n"
+    fixed = add_missing_imports(body, tmp_path)
+    assert fixed.startswith("from demo import utils\nimport demo\n") or fixed.startswith("import demo\nfrom demo import utils\n")
+    already = "from demo import utils\n\ndef test_a(tmp_path):\n    x = 1\n    assert utils.f() == x\n"
+    assert add_missing_imports(already, tmp_path) == already
+    assert add_missing_imports(body, None) == body
+    assert "def require(" in finalize_test_code(body, tmp_path)
+
+
+def test_plan_track_a_skips_used_slots():
+    from src.analyzer import analyze_repo
+    from src.generator import plan_track_a
+    from src.llm import LLMClient
+    from src.sandbox import Sandbox
+
+    repo = Path(__file__).resolve().parents[1] / "repos" / "sample-shop-api"
+    index = analyze_repo(repo, Sandbox(mode="local", timeout_sec=15), run_tests=False)
+    llm = LLMClient("mock", "mock-clean")
+    first = plan_track_a(index, llm, 3, 42)
+    rest = plan_track_a(index, llm, 3, 42, exclude_slots=[p.slot for p in first])
+    assert first and not {p.slot for p in first} & {p.slot for p in rest}
+
+
+def _mini_repo(tmp_path):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "m.py").write_text("def a():\n    return 1\n\n\ndef b():\n    return 2\n", encoding="utf-8", newline="\n")
+    return tmp_path
+
+
+def test_solution_edits_become_a_clean_patch(tmp_path):
+    from src.generator import edits_to_patch
+    from src.sandbox import Sandbox
+
+    repo = _mini_repo(tmp_path)
+    patch = edits_to_patch(repo, [
+        {"path": "pkg/m.py", "search": "    return 2\n", "replace": "    return 3\n"},
+        {"path": "pkg/new.py", "search": "", "replace": "X = 1\n"},
+    ])
+    assert Sandbox(mode="local").apply_patch(repo, patch).ok
+    assert (repo / "pkg" / "m.py").read_text(encoding="utf-8").endswith("return 3\n") and (repo / "pkg" / "new.py").exists()
+
+
+def test_solution_edits_reject_ambiguous_or_missing_search(tmp_path):
+    from src.generator import edits_to_patch
+    from src.schemas import LLMOutputError
+
+    repo = _mini_repo(tmp_path)
+    with pytest.raises(LLMOutputError, match="exactly once"):
+        edits_to_patch(repo, [{"path": "pkg/m.py", "search": "    return", "replace": "    yield"}])
+    with pytest.raises(LLMOutputError, match="exactly once"):
+        edits_to_patch(repo, [{"path": "pkg/m.py", "search": "not in file", "replace": "x"}])
+
+
+def test_llm_diff_with_wrong_counts_and_bare_blank_lines_is_normalized(tmp_path):
+    from src.generator import normalize_patch
+    from src.sandbox import Sandbox
+
+    repo = _mini_repo(tmp_path)
+    bad = "```diff\n--- a/pkg/m.py\n+++ b/pkg/m.py\n@@ -1,9 +1,9 @@\n def a():\n-    return 1\n+    return 10\n\n```\n"
+    fixed = normalize_patch(repo, bad)
+    assert fixed != bad and Sandbox(mode="local").apply_patch(repo, fixed).ok
+    assert "return 10" in (repo / "pkg" / "m.py").read_text(encoding="utf-8")
+    hopeless = "--- a/pkg/m.py\n+++ b/pkg/m.py\n@@ -1,2 +1,2 @@\n-nothing like this\n+x\n"
+    assert normalize_patch(repo, hopeless) == hopeless

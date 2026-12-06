@@ -7,8 +7,10 @@ API keys come only from the environment: GEMINI_API_KEY, GROQ_API_KEY, DEEPSEEK_
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
+import ssl
 import threading
 import time
 import urllib.error
@@ -19,10 +21,12 @@ from typing import Any, Dict, List, Optional
 from src.schemas import ROOT, LLMOutputError, parse_llm_json
 
 DEFAULT_CACHE_DIR = ROOT / ".cache" / "llm"
+# generic client name: some APIs (Groq via Cloudflare) reject urllib's default User-Agent with HTTP 403
+USER_AGENT = "ctf-pipeline/1.0"
 
 DEFAULT_MODELS = {
     "gemini": "gemini-2.5-flash",
-    "groq": "llama-3.3-70b-versatile",
+    "groq": "openai/gpt-oss-120b",
     "deepseek": "deepseek-chat",
     "nvidia": "nvidia/nemotron-3.5-lightning-30b-a3b",
 }
@@ -38,45 +42,101 @@ OPENAI_MODEL_URLS = {
 }
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
+# Every supported provider; "mock" is the offline provider. UI, CLI and service read this list.
+PROVIDERS = ["mock", *DEFAULT_MODELS]
+
+
+def api_key_env(provider: str) -> str:
+    """Environment variable that holds the API key for `provider` (e.g. GEMINI_API_KEY)."""
+    return f"{provider.upper()}_API_KEY"
+
 
 class LLMError(RuntimeError):
     """Provider misconfiguration or a failed API call."""
 
 
-def _post_json(url: str, headers: Dict[str, str], payload: Dict[str, Any], timeout: int = 90) -> Dict[str, Any]:
-    """POST JSON and return the decoded reply. Retries twice on 429 / 5xx."""
-    request = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
-    for attempt in range(3):
+class QuotaExhausted(LLMError):
+    """The model's daily request quota is used up (free tiers: e.g. 20 requests/day/model)."""
+
+
+# Gemini models tried in order when the configured one runs out of daily quota (override: GEMINI_FALLBACK_MODELS).
+GEMINI_FALLBACKS = ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-3.5-flash-lite",
+                    "gemini-3.1-flash-lite"]
+
+
+def _gemini_thinking(model: str) -> Dict[str, Any]:
+    """Cap thinking: uncapped, Gemini 3.x can spend the whole output budget thinking and truncate the JSON answer."""
+    if model.startswith("gemini-2.5"):
+        return {"thinkingBudget": int(os.environ.get("GEMINI_THINKING_BUDGET", "8192"))}
+    return {"thinkingLevel": os.environ.get("GEMINI_THINKING_LEVEL", "medium")}
+
+
+_TRANSIENT_ERRORS = (TimeoutError, ssl.SSLError, http.client.HTTPException, ConnectionError)
+
+
+def _is_transient_transport_error(exc: BaseException) -> bool:
+    """Return True when a network/TLS/timeout exception is safe to retry."""
+    if isinstance(exc, _TRANSIENT_ERRORS):
+        return True
+    reason = getattr(exc, "reason", None)
+    return isinstance(reason, _TRANSIENT_ERRORS) or "timed out" in str(exc).lower()
+
+
+HTTP_RETRY_ATTEMPTS = 6          # 1 try + 5 retries: overloaded free-tier endpoints (HTTP 503) usually recover in < 1 min
+
+
+def _backoff_seconds(exc: Exception, attempt: int) -> float:
+    """Seconds to wait before retry `attempt` (0-based): Retry-After if the server sent one, else 2, 4, 8, 16, 30."""
+    try:
+        retry_after = float(exc.headers.get("Retry-After"))   # type: ignore[attr-defined]
+        return max(1.0, min(retry_after, 60.0))
+    except (AttributeError, TypeError, ValueError):
+        return float(min(2 ** (attempt + 1), 30))
+
+
+def _post_json(url: str, headers: Dict[str, str], payload: Dict[str, Any], timeout: int = 60) -> Dict[str, Any]:
+    """POST JSON and return the decoded reply. Retries 429/5xx with exponential backoff (honours Retry-After)
+    and transient transport/timeout errors once."""
+    request = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"User-Agent": USER_AGENT, **headers}, method="POST")
+    attempts = HTTP_RETRY_ATTEMPTS
+    for attempt in range(attempts):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read().decode())
         except urllib.error.HTTPError as exc:
-            if exc.code in (429, 500, 502, 503) and attempt < 2:
-                time.sleep(2 * (attempt + 1))
-                continue
-            detail = ""
+            body = ""
             try:
                 body = exc.read().decode("utf-8", errors="ignore").strip()
-                if body:
-                    detail = f" ({body[:180]})"
             except Exception:
                 pass
+            daily = exc.code == 429 and ("PerDay" in body or "per day" in body.lower())
+            if daily:   # a daily quota will not recover by waiting: let the caller switch models
+                raise QuotaExhausted(f"HTTP 429 daily quota exhausted for {url.split('?')[0]}") from exc
+            if exc.code in (429, 500, 502, 503, 504) and attempt < attempts - 1:
+                time.sleep(_backoff_seconds(exc, attempt))
+                continue
+            detail = f" ({body[:180]})" if body else ""
             raise LLMError(f"HTTP {exc.code} from {url.split('?')[0]}{detail}") from exc   # never echo headers or keys
-        except urllib.error.URLError as exc:
-            raise LLMError(f"network error calling {url.split('?')[0]}: {exc.reason}") from exc
+        except (TimeoutError, urllib.error.URLError, ssl.SSLError, http.client.HTTPException, OSError) as exc:
+            if attempt < 1 and _is_transient_transport_error(exc):
+                time.sleep(2)
+                continue
+            reason = "read timed out" if isinstance(exc, TimeoutError) else getattr(exc, "reason", str(exc))
+            raise LLMError(f"network/timeout error calling {url.split('?')[0]}: {reason}") from exc
     raise LLMError("unreachable")
 
 
 def _get_json(url: str, headers: Dict[str, str], timeout: int = 30) -> Dict[str, Any]:
     """GET JSON from an endpoint."""
-    request = urllib.request.Request(url, headers=headers, method="GET")
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **headers}, method="GET")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode())
     except urllib.error.HTTPError as exc:
         raise LLMError(f"HTTP {exc.code} from {url.split('?')[0]}") from exc
-    except urllib.error.URLError as exc:
-        raise LLMError(f"network error calling {url.split('?')[0]}: {exc.reason}") from exc
+    except (TimeoutError, urllib.error.URLError, ssl.SSLError, http.client.HTTPException, OSError) as exc:
+        reason = "read timed out" if isinstance(exc, TimeoutError) else getattr(exc, "reason", str(exc))
+        raise LLMError(f"network error calling {url.split('?')[0]}: {reason}") from exc
 
 
 def list_provider_models(provider: str) -> List[str]:
@@ -132,7 +192,7 @@ class HTTPProvider:
         api_key: Optional[str] = None,
     ) -> None:
         if name not in DEFAULT_MODELS:
-            raise LLMError(f"unknown provider '{name}' (use mock, gemini, groq, deepseek or nvidia)")
+            raise LLMError(f"unknown provider '{name}' (use one of: {', '.join(PROVIDERS)})")
         self.name = name
         self.model = model or DEFAULT_MODELS[name]
         self.cache = cache and os.environ.get("LLM_CACHE", "").strip().lower() not in ("0", "false", "no")
@@ -179,33 +239,69 @@ class HTTPProvider:
         key = self._api_key()
         p_tok, c_tok = 0, 0
         if self.name == "gemini":
-            payload = {
-                "systemInstruction": {"parts": [{"text": system}]},
-                "contents": [{"role": "user", "parts": [{"text": user}]}],
-                "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
-            }
-            reply = _post_json(GEMINI_URL.format(model=self.model), {"Content-Type": "application/json", "x-goog-api-key": key}, payload)
+            # whole-file contexts and long replies (instruction + patch + tests) need far more than 60 s
+            timeout = int(os.environ.get("LLM_TIMEOUT_SEC", "300"))
+            chain = [m.strip() for m in os.environ.get("GEMINI_FALLBACK_MODELS", ",".join(GEMINI_FALLBACKS)).split(",") if m.strip()]
+            chain = [self.model] + [m for m in chain[chain.index(self.model) + 1 if self.model in chain else 0:] if m != self.model]
+            reply = None
+            for model in chain:
+                config: Dict[str, Any] = {"temperature": 0, "responseMimeType": "application/json", "maxOutputTokens": 65536,
+                                          "thinkingConfig": _gemini_thinking(model)}
+                payload = {
+                    "systemInstruction": {"parts": [{"text": system}]},
+                    "contents": [{"role": "user", "parts": [{"text": user}]}],
+                    "generationConfig": config,
+                }
+                headers = {"Content-Type": "application/json", "x-goog-api-key": key}
+                try:
+                    try:
+                        reply = _post_json(GEMINI_URL.format(model=model), headers, payload, timeout=timeout)
+                    except LLMError as exc:
+                        if "HTTP 400" not in str(exc) or isinstance(exc, QuotaExhausted):
+                            raise
+                        config.pop("thinkingConfig")      # model without a thinking control
+                        reply = _post_json(GEMINI_URL.format(model=model), headers, payload, timeout=timeout)
+                except QuotaExhausted:
+                    print(f"  [llm] {model}: daily quota exhausted, switching to the next Gemini model", flush=True)
+                    continue
+                if model != self.model:
+                    with self._lock:
+                        self.model = model          # sticky: later calls go straight to the working model
+                break
+            if reply is None:
+                raise LLMError(f"daily quota exhausted for every Gemini model in {chain}")
             usage = reply.get("usageMetadata") or {}
             p_tok = int(usage.get("promptTokenCount") or 0)
             c_tok = int(usage.get("candidatesTokenCount") or 0)
             try:
-                text = reply["candidates"][0]["content"]["parts"][0]["text"]
+                # newer Gemini models may split one answer over several parts (and add thought parts): join them
+                parts = reply["candidates"][0]["content"]["parts"]
+                text = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict) and not p.get("thought"))
+                if not text.strip():
+                    reason = reply["candidates"][0].get("finishReason", "")
+                    raise LLMOutputError(f"empty Gemini reply (finishReason={reason})")
             except (KeyError, IndexError, TypeError) as exc:
                 raise LLMOutputError("unexpected Gemini reply shape") from exc
         else:
-            payload = {
+            payload: Dict[str, Any] = {
                 "model": self.model,
                 "temperature": 0,
                 "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             }
+            if self.name == "nvidia":
+                # Cap runaway generation and disable hidden reasoning on NVIDIA NIM models.
+                # cap runaway generation (task replies = instruction + patch + tests need ~4-12k tokens)
+                payload["max_tokens"] = int(os.environ.get("NVIDIA_MAX_TOKENS", "16384"))
+                payload["chat_template_kwargs"] = {"thinking": False}
             headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+            timeout = int(os.environ.get("LLM_TIMEOUT_SEC", "300"))
             try:
-                reply = _post_json(OPENAI_STYLE_URLS[self.name], headers, payload)
+                reply = _post_json(OPENAI_STYLE_URLS[self.name], headers, payload, timeout=timeout)
             except LLMError as exc:
                 if "HTTP 400" in str(exc) or "HTTP 422" in str(exc):
-                    fallback_payload = {k: v for k, v in payload.items() if k != "response_format"}
-                    reply = _post_json(OPENAI_STYLE_URLS[self.name], headers, fallback_payload)
+                    fallback_payload = {k: v for k, v in payload.items() if k not in ("response_format", "chat_template_kwargs")}
+                    reply = _post_json(OPENAI_STYLE_URLS[self.name], headers, fallback_payload, timeout=timeout)
                 else:
                     raise
             usage = reply.get("usage") or {}
@@ -215,6 +311,8 @@ class HTTPProvider:
                 text = reply["choices"][0]["message"]["content"]
             except (KeyError, IndexError, TypeError) as exc:
                 raise LLMOutputError(f"unexpected {self.name} reply shape") from exc
+            if not isinstance(text, str) or not text.strip():
+                raise LLMOutputError(f"empty {self.name} reply content")
         with self._lock:
             self.prompt_tokens += p_tok
             self.completion_tokens += c_tok

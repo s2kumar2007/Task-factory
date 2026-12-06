@@ -1,0 +1,35 @@
+diff --git a/src/click/utils.py b/src/click/utils.py
+--- a/src/click/utils.py
++++ b/src/click/utils.py
+@@ -31,6 +31,31 @@
+ 
+ def _posixify(name: str) -> str:
+     return "-".join(name.split()).lower()
++
++
++def to_bool(value: t.Any) -> bool:
++    """Converts a value to a boolean."""
++    if isinstance(value, bool):
++        return value
++    if isinstance(value, int):
++        if value == 1:
++            return True
++        if value == 0:
++            return False
++        raise ValueError(f"Could not convert {value!r} to boolean.")
++    if isinstance(value, float):
++        if value == 1.0:
++            return True
++        if value == 0.0:
++            return False
++        raise ValueError(f"Could not convert {value!r} to boolean.")
++    if isinstance(value, str):
++        val_lower = value.strip().lower()
++        if val_lower in ("1", "true", "t", "yes", "y", "on"):
++            return True
++        if val_lower in ("0", "false", "f", "no", "n", "off"):
++            return False
++    raise ValueError(f"Could not convert {value!r} to boolean.")
+ 
+ 
+ def safecall(func: t.Callable[P, R]) -> t.Callable[P, R | None]:

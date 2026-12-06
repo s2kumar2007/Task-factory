@@ -1,0 +1,14 @@
+diff --git a/src/click/_utils.py b/src/click/_utils.py
+--- a/src/click/_utils.py
++++ b/src/click/_utils.py
+@@ -34,3 +34,10 @@
+ 
+ T_FLAG_NEEDS_VALUE = t.Literal[FLAG_NEEDS_VALUE]  # type: ignore[valid-type]
+ """Type hint for the :data:`FLAG_NEEDS_VALUE` sentinel value."""
++
++
++def validate_sentinel(value: t.Any) -> Sentinel:
++    """Validate that the given value is a Sentinel instance."""
++    if isinstance(value, Sentinel):
++        return value
++    raise ValueError(f"Expected a Sentinel instance, got {type(value).__name__}: {value!r}")

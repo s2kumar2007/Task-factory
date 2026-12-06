@@ -1,0 +1,44 @@
+diff --git a/include/json/value.h b/include/json/value.h
+--- a/include/json/value.h
++++ b/include/json/value.h
+@@ -381,6 +381,9 @@
+   /// copy values but leave comments and source offsets in place.
+   void copyPayload(const Value& other);
+ 
++  /// Recursively merge another Value into this Value.
++  void merge(const Value& other);
++
+   ValueType type() const;
+ 
+   /// Compare payload only, not comments etc.
+diff --git a/src/lib_json/json_value.cpp b/src/lib_json/json_value.cpp
+--- a/src/lib_json/json_value.cpp
++++ b/src/lib_json/json_value.cpp
+@@ -518,6 +518,27 @@
+ void Value::copy(const Value& other) {
+   copyPayload(other);
+   dupMeta(other);
++}
++
++void Value::merge(const Value& other) {
++  if (!isObject() || !other.isObject()) {
++    *this = other;
++    return;
++  }
++  const Members members = other.getMemberNames();
++  for (const auto& key : members) {
++    const Value& otherVal = other[key];
++    if (isMember(key)) {
++      Value& thisVal = (*this)[key];
++      if (thisVal.isObject() && otherVal.isObject()) {
++        thisVal.merge(otherVal);
++      } else {
++        thisVal = otherVal;
++      }
++    } else {
++      (*this)[key] = otherVal;
++    }
++  }
+ }
+ 
+ ValueType Value::type() const {

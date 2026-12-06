@@ -132,3 +132,21 @@ def test_run_generation_saves_valid_tasks_and_reports_funnel(tmp_path):
         assert meta["validation"]["gate_1_base_fail"] and meta["validation"]["gate_3_regression_pass"]
         assert VALIDATOR.run_gates(__import__("src.validators", fromlist=["x"]).load_task_dir(d)).passed
     assert (tmp_path / "results" / "generation_log.json").exists()
+
+
+def test_top_up_rounds_fill_the_bank_without_regenerating_saved_slots(tmp_path):
+    cfg = SETTINGS.model_copy(deep=True)
+    cfg.validation.flaky_runs, cfg.validation.mutation_count = 2, 2
+    tasks_dir = tmp_path / "tasks"
+    args = (BOX, REPO, tasks_dir, tmp_path / "results", tmp_path / "logs", ["A"])
+    run_generation(cfg, MOCK, *args, 2, 42, echo=lambda *_: None)
+    first = {d.name for d in tasks_dir.iterdir()}
+    assert len(first) == 2
+
+    cfg.generation.max_rounds, cfg.generation.oversample = 3, 1.0
+    lines = []
+    records = run_generation(cfg, MOCK, *args, 3, 42, echo=lines.append)
+    after = {d.name for d in tasks_dir.iterdir()}
+    assert any("2 Track A task(s) already saved" in l for l in lines)
+    assert first < after and len(after) == 3
+    assert not {r.task_id for r in records} & first      # saved slots are not generated again

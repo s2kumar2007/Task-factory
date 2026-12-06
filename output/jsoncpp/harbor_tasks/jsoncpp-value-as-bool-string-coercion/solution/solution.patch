@@ -1,0 +1,20 @@
+diff --git a/src/lib_json/json_value.cpp b/src/lib_json/json_value.cpp
+--- a/src/lib_json/json_value.cpp
++++ b/src/lib_json/json_value.cpp
+@@ -865,6 +865,16 @@
+     // According to JavaScript language zero or NaN is regarded as false
+     const auto value_classification = std::fpclassify(value_.real_);
+     return value_classification != FP_ZERO && value_classification != FP_NAN;
++  }
++  case stringValue: {
++    String s = asString();
++    std::transform(s.begin(), s.end(), s.begin(),
++                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
++    if (s == "true" || s == "1" || s == "yes" || s == "on")
++      return true;
++    if (s == "false" || s == "0" || s == "no" || s == "off" || s.empty())
++      return false;
++    throwLogicError("Cannot convert string to bool");
+   }
+   default:
+     break;

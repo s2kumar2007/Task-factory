@@ -7,3 +7,8 @@ __pycache__/
 workspace/
 results/
 logs/
+
+# Harbor CLI venv and hackathon run outputs
+.venv-harbor/
+output/*/harbor_jobs/
+output/*/work/

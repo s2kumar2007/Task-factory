@@ -15,6 +15,58 @@ The project also benchmarks models on the tasks (Pass@1) and produces a static H
 
 *(Optional Docker UI: `docker compose up --build` using `Dockerfile.ui` and `docker-compose.yml`.)*
 
+## Innodata Track 1 submission: pallets/click + Harbor
+
+The submission profile `config/hackathon.yaml` applies the participant guide's rules:
+
+| Rule (participant guide) | How the profile meets it |
+|---|---|
+| Use one of the listed repositories | `repo: https://github.com/pallets/click@8.3.3` (release tag; all 1,436 existing tests pass) |
+| Feature development / behaviour change only; no bug-fix tasks | `generation.tracks: [A]`. Track B (bug injection) is disabled and the Harbor exporter refuses tasks with a modified starting repo |
+| Start from an unmodified real commit; full 40-char hash | `base_commit = "c06d2d0a6aee6bcc50bd8257be2a4a592f4e75d0"` at the top of every `task.toml` and in `[metadata]` |
+| 5 substantively different tasks | `n_per_track: 5`, distinct (module, category) slots, diversity filter; oversampling + top-up rounds until 5 are saved |
+| Harbor 0.25 package layout | `instruction.md`, `task.toml`, `environment/Dockerfile`, `solution/solve.sh` + `solution.patch`, `tests/test.sh` + `test_task.py` + `fail_to_pass.json` + `pass_to_pass.json` + `compute_reward.py` |
+| Reward: any regression → 0, else share of feature tests passing | `tests/compute_reward.py` (stdlib only) parses `pytest -rA` and writes `/logs/verifier/reward.txt` |
+| `nop` must score 0.0, `oracle` must score 1.0 | `export-harbor --validate` runs `harbor run -p <task> -a nop|oracle -k 1 -o <out> --no-delete -y` for every package |
+| Declare tools and models | see *Tools and models used* below |
+
+```bash
+# Harbor CLI: nothing to install by hand. With harbor.runner: auto, Windows runs Harbor 0.25.0 inside a Linux
+# container (docker/harbor-runner, built on first use) that drives the host Docker daemon; on Linux/macOS a native
+# `harbor` on PATH (pip install "harbor==0.25.*", Python 3.12+) is used if present.
+
+python main.py --config config/hackathon.yaml generate --seed 42          # 5 validated click feature tasks
+python main.py --config config/hackathon.yaml export-harbor --validate    # Harbor packages + nop/oracle matrix
+python main.py --config config/hackathon.yaml eval                        # benchmark (Pass@1)
+python main.py --config config/hackathon.yaml run-all --seed 42           # all of the above + report
+```
+Outputs go to `output/click/` (`tasks/`, `harbor_tasks/`, `results/harbor_validation.json`, `results/report.html`).
+In the web UI, choose the **Hackathon · pallets/click@8.3.3** profile in the sidebar: the run then adds a *Harbor package* stage,
+and *Results & Benchmark* shows the nop/oracle table with a `harbor_tasks.zip` download.
+
+How a package is built: `fail_to_pass` = feature tests that fail on the base commit and pass with the reference patch;
+`pass_to_pass` = every existing click test that passes before and after the patch. Both lists are computed by running the
+tests in the task's own Docker image (`--network none`), not guessed.
+
+**Submitted tasks** (`output/click/harbor_tasks/`, base commit `c06d2d0a6aee6bcc50bd8257be2a4a592f4e75d0`, 1,436 pass-to-pass tests each):
+
+| Task | What the agent must build | Difficulty | fail-to-pass | nop | oracle |
+|---|---|---|---|---|---|
+| `a--textwrap-new-helper-s42` | public `wrap_text(text, width=70, **kwargs)` in `click/_textwrap.py` | hard | 1 | 0.0 | 1.0 |
+| `a--utils-validation-s42` | `validate_sentinel()` + readable `Sentinel.__repr__` in `click/_utils.py` | medium | 2 | 0.0 | 1.0 |
+| `a-globals-validation-s42` | `pop_context()` raises a clear `RuntimeError` on an empty context stack | easy | 1 | 0.0 | 1.0 |
+| `a-utils-cross-module-feature-s42` | `_expand_args` tolerates OS errors during glob expansion | easy | 1 | 0.0 | 1.0 |
+| `a-utils-new-helper-s42` | public `to_bool()` string/number → bool converter in `click.utils` | hard | 2 | 0.0 | 1.0 |
+
+Generation funnel over all runs: 33 candidates → 7 passed every gate → 2 removed in manual review (a near-duplicate of
+another task, and a non-portable Windows-only rewrite) → 5 submitted. Benchmark (Pass@1 on the 5 tasks):
+`gemini-2.5-flash` 1.00, mock-strong 0.80, mock-medium 0.80, mock-weak 0.60 (mock models only exercise the harness).
+
+**Tools and models used:** Python 3.11 pipeline (this repo); LLM `gemini-2.5-flash` (Google Gemini API) writes task
+instructions, reference patches and tests, and repairs rejected candidates; pytest 9.0.2 (pinned from click's `uv.lock`);
+Docker; Harbor 0.25.0 (`nop` / `oracle` agents) for validation; mutation testing via this repo's own AST mutator
+(`src/mutator.py`); benchmark agents: mock models by default, any `provider:model` with `eval --models`.
+
 ## How a judge can verify in 3 commands
 
 ```bash
@@ -22,7 +74,7 @@ pytest -q                                     # full test suite (project + sampl
 python main.py run-all --seed 42              # end-to-end mock run -> tasks/, results/report.html
 python main.py demo                           # <60s live validation proof (base fail -> patch pass -> regression -> removed fail)
 ```
-Or simply launch the web UI (`start.bat` / `./start.sh` / `python main.py ui`) and click through the tabs.
+Or simply launch the web UI (`start.bat` / `./start.sh` / `python main.py ui`) and follow the steps: Repository Setup → Generate Tasks → Saved Tasks → Results & Benchmark.
 
 ## Architecture
 
@@ -112,16 +164,20 @@ pytest                                                      # project tests + th
 
 ## Web interface (`dashboard/app.py`)
 
-Six tabs backed by `src/service.py` (the same functions used by the CLI):
-1. **Setup & Repo:** Paste a GitHub URL or local path (+ optional ref), click **Check repo** (`preflight`), pick provider/model, enter an optional session-only API key, and configure track/count/seed.
-2. **Generate:** Run task generation in a background thread with a live stage progress bar, live log, funnel chart, failure analysis, and **Cancel** button.
-3. **Task Browser:** Filter saved tasks by track/difficulty and inspect instructions, syntax-highlighted patches/tests, metadata, and gate results.
-4. **Validation Proof:** Pick any saved task and run the 4-step proof (base fails -> patch passes -> regression passes -> reverse patch fails).
-5. **Benchmark:** Run `eval` across multiple model specs with separated **Mock** and **Real model** Pass@1 tables.
-6. **Report & Publish:** View `results/report.html`, download `report.html` or `tasks.zip`, export SWE-bench JSONL, or publish to `docs/`.
+A multi-page site with a top navigation bar, backed by `src/service.py` (the same functions used by the CLI).
+The workflow is split into clear steps, each with a "continue" button to the next:
+
+0. **Overview:** what the tool does, headline numbers for the current task bank (validated tasks, mutation score, best Pass@1) and the latest job.
+1. **Repository Setup:** paste a GitHub URL or local path (+ optional branch/tag/SHA) or use a quick pick, then **Run preflight checks**. Each check (resolve/clone, size, Python files, tests, dependencies, baseline suite, usable modules) is shown as a pass/fail row.
+2. **Generate Tasks:** choose tracks, tasks per track, Track B bug-injection mode, seed and "start fresh"; a summary card shows repo, preflight status, model and sandbox. Generation runs in a background thread with a live stage stepper (Preflight → Generate → Validate → Report), progress, ETA, live log and **Cancel**.
+3. **Saved Tasks:** filter/search the bank and inspect any task (instruction, solution patch, injected bug, hidden tests, metadata) and run the 4-step **validation proof** live (base fails → patch passes → existing suite passes → reverse patch fails).
+4. **Results & Benchmark:** validation funnel chart, "why candidates failed" table, Pass@1 benchmark for any model specs (mock or real), downloads (`report.html`, `tasks.zip`), SWE-bench JSONL export, publish to `docs/`, and a full report preview.
+
+The sidebar holds the model provider (Mock for offline runs, or Gemini / Groq / DeepSeek / NVIDIA with an API key saved to the git-ignored `.env`), sandbox mode, validation depth (Fast: 2 flakiness runs, 3 mutants; Standard: 3 runs, 10 mutants) and environment status.
+UI choices (provider, model, repo, sandbox, run options) are remembered across reloads in the git-ignored `.cache/ui_prefs.json`. Theme: `.streamlit/config.toml`.
 
 ### Run on any GitHub repository
-Pass a GitHub/GitLab HTTPS URL (with optional `@<ref>` or `--ref <branch|tag|sha>`) to `--repo` or the Setup tab:
+Pass a GitHub/GitLab HTTPS URL (with optional `@<ref>` or `--ref <branch|tag|sha>`) to `--repo` or the Repository Setup page:
 ```bash
 python main.py preflight --repo https://github.com/owner/repo@main
 python main.py run-all  --repo https://github.com/owner/repo --n 10 --seed 42
@@ -129,7 +185,7 @@ python main.py run-all  --repo https://github.com/owner/repo --n 10 --seed 42
 Clones use `git clone --depth 1 -c core.hooksPath=/dev/null --no-recurse-submodules` into `workspace/<owner>__<name>/<commit>` (size-guarded by `repo_source.max_repo_mb`), and `preflight` installs repo dependencies into an isolated venv inside `workspace/venvs/`.
 
 ### Read-only hosted mode
-Set `FACTORY_READ_ONLY=1` before starting Streamlit to hide Setup, Generate, Validation Proof, and Benchmark controls and expose only **Task Browser** and **Report & Publish**.
+Set `FACTORY_READ_ONLY=1` before starting Streamlit to hide the Repository Setup and Generate pages and all run/benchmark/publish buttons; Overview, **Saved Tasks** and **Results & Benchmark** stay browsable.
 
 ### Publish results with GitHub Pages
 Run `python main.py publish-report` (or click **Publish static report** in the Report tab) to copy `docs/index.html`, charts, `docs/results.json`, `docs/.nojekyll`, and `docs/tasks/<id>/`. Then in GitHub: **Settings -> Pages -> Deploy from a branch -> `main` / `/docs`**.

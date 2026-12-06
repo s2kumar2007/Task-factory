@@ -34,6 +34,7 @@ class TaskBundle(Strict):
     prompt_md: str = Field(min_length=60)
     solution_patch: Optional[str] = None
     solution_files: Optional[Dict[str, str]] = None
+    solution_edits: Optional[List[Dict[str, str]]] = None   # [{"path", "search", "replace"}]: exact-text edits
     test_code: str
 
     @field_validator("solution_patch")
@@ -59,8 +60,8 @@ class TaskBundle(Strict):
 
     @model_validator(mode="after")
     def _require_patch_or_files(self) -> "TaskBundle":
-        if self.solution_patch is None and self.solution_files is None:
-            raise ValueError("must provide either solution_patch or solution_files")
+        if self.solution_patch is None and self.solution_files is None and not self.solution_edits:
+            raise ValueError("must provide solution_edits, solution_files or solution_patch")
         return self
 
     @field_validator("test_code")
@@ -86,10 +87,17 @@ class BugReportBundle(Strict):
 
 
 class BugInjectionBundle(Strict):
-    """Track B (LLM bug injector): the LLM returns the buggy file content and an internal description."""
+    """Track B (LLM bug injector): returns either buggy_source (full file) or buggy_function (single function)."""
 
-    buggy_source: str = Field(min_length=10)
+    buggy_source: Optional[str] = None
+    buggy_function: Optional[str] = None
     bug_description: str = Field(min_length=10)
+
+    @model_validator(mode="after")
+    def _require_source_or_function(self) -> "BugInjectionBundle":
+        if not (self.buggy_source and self.buggy_source.strip()) and not (self.buggy_function and self.buggy_function.strip()):
+            raise ValueError("must provide either buggy_source or buggy_function")
+        return self
 
 
 class LLMOutputError(ValueError):
@@ -102,10 +110,19 @@ def parse_llm_json(text: str) -> Dict[str, Any]:
     start, end = cleaned.find("{"), cleaned.rfind("}")
     if start == -1 or end <= start:
         raise LLMOutputError("no JSON object found in model reply")
+    snippet = cleaned[start : end + 1]
     try:
-        data = json.loads(cleaned[start : end + 1])
+        data = json.loads(snippet)
     except json.JSONDecodeError as exc:
-        raise LLMOutputError(f"invalid JSON: {exc}") from exc
+        try:
+            data = json.loads(snippet, strict=False)
+        except json.JSONDecodeError:
+            # code inside JSON strings often carries invalid escapes such as \' or \d: double those backslashes
+            repaired = re.sub(r'(?<!\\)((?:\\\\)*)\\(?!["\\/bfnrtu])', r"\1\\\\", snippet)
+            try:
+                data = json.loads(repaired, strict=False)
+            except json.JSONDecodeError:
+                raise LLMOutputError(f"invalid JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise LLMOutputError("model reply must be a JSON object")
     return data
@@ -226,6 +243,7 @@ class SandboxSettings(BaseModel):
     image: str = "coding-task-factory-sandbox"
     timeout_sec: float = 15
     memory: str = "512m"
+    regression_timeout_sec: float = 120   # full existing-suite runs (baseline, gate 3, benchmark, export)
 
 
 class LLMSettings(BaseModel):
@@ -236,16 +254,22 @@ class LLMSettings(BaseModel):
 
 
 class GenerationSettings(BaseModel):
+    tracks: List[str] = Field(default_factory=lambda: ["A", "B"])   # A = features/behaviour changes, B = bug fixes
     n_per_track: int = 10
     max_repair_attempts: int = 2
     max_prompt_chars: int = 24000
     track_b_mode: str = "mixed"
+    oversample: float = 1.0     # candidates generated per wanted task in the first round (LLM yield is < 100%)
+    max_rounds: int = 1         # extra rounds top the bank up to n_per_track with fresh, unused slots
 
 
 class ValidationSettings(BaseModel):
     flaky_runs: int = 3
     mutation_count: int = 10
     min_mutation_score: float = 0.5
+    fast_flaky_runs: int = 2       # used by the web UI's "Fast" validation depth
+    fast_mutation_count: int = 3
+    accept_missing_api_track_a: bool = True   # Track A gate 1 also accepts TypeError/AttributeError/ImportError on new API
 
 
 class BankSettings(BaseModel):
@@ -269,6 +293,26 @@ class PackageLayoutSettings(BaseModel):
     metadata_toml_file: str = "task.toml"
 
 
+class HarborSettings(BaseModel):
+    """Export of saved tasks as Harbor (harborframework.com) task packages."""
+    enabled: bool = False                # run-all exports + validates Harbor packages when true
+    run_validation: bool = True          # run `harbor run` nop/oracle checks after export
+    out_dir: str = "harbor_tasks"
+    org: str = "coding-task-factory"
+    base_image: str = "python:3.12-slim"
+    workdir: str = "/app"
+    cli: Optional[str] = None
+    runner: str = "auto"                       # auto | local (native harbor CLI) | docker (Harbor in a container)
+    runner_image: str = "ctf-harbor-runner:0.25.0"            # harbor executable; auto-detected (PATH or .venv-harbor) when unset
+    jobs_dir: str = "harbor_jobs"
+    verifier_timeout_sec: float = 900.0
+    agent_timeout_sec: float = 1800.0
+    build_timeout_sec: float = 900.0
+    cpus: int = 2
+    memory_mb: int = 4096
+    network_mode: str = "public"
+
+
 class Settings(BaseModel):
     repo: str = ""
     tasks_dir: str = "tasks"
@@ -282,15 +326,26 @@ class Settings(BaseModel):
     bank: BankSettings = BankSettings()
     repo_source: RepoSourceSettings = RepoSourceSettings()
     package_layout: PackageLayoutSettings = PackageLayoutSettings()
+    harbor: HarborSettings = HarborSettings()
+    benchmark_models: List[str] = Field(default_factory=lambda: ["mock-weak", "mock-medium", "mock-strong"])
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def config_path() -> Path:
+    """Active profile: $CTF_CONFIG (absolute or relative to the project root), else config/settings.yaml."""
+    env = os.environ.get("CTF_CONFIG", "").strip()
+    if env:
+        p = Path(env)
+        return p if p.is_absolute() else ROOT / p
+    return ROOT / "config" / "settings.yaml"
+
+
 def load_settings(path: Optional[Path] = None) -> Settings:
     """Load config/settings.yaml; LLM_PROVIDER / LLM_MODEL environment variables override the llm section."""
-    path = path or ROOT / "config" / "settings.yaml"
-    data = yaml.safe_load(path.read_text()) if path.exists() else {}
+    path = path or config_path()
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
     settings = Settings.model_validate(data or {})
     if os.environ.get("LLM_PROVIDER"):
         settings.llm.provider = os.environ["LLM_PROVIDER"].lower()

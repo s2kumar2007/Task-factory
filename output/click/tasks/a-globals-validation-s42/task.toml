@@ -1,0 +1,12 @@
+task_id = "a-globals-validation-s42"
+repo = "pallets/click"
+base_commit = "c06d2d0a6aee6bcc50bd8257be2a4a592f4e75d0"
+track = "A"
+category = "validation"
+difficulty = "easy"
+target_files = ["src/click/globals.py"]
+seed = 42
+
+[created_with]
+provider = "gemini"
+model = "gemini-2.5-flash"

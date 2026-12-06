@@ -1,0 +1,9 @@
+[
+  "feature::take_complex_value",
+  "feature::take_default_value_null",
+  "feature::take_efficiency_check",
+  "feature::take_existing_key",
+  "feature::take_from_non_object",
+  "feature::take_from_null",
+  "feature::take_missing_key"
+]
