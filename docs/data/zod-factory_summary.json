@@ -1,0 +1,74 @@
+{
+  "repository": "colinhacks/zod",
+  "language": "TypeScript",
+  "test_runner": "vitest",
+  "release_tag": "v4.5.4",
+  "base_commit": "e8e206fa33ac5fe7ce20a2beb12d57b1cb3df653",
+  "baseline": {
+    "total": 5130,
+    "stable_pass": 5130,
+    "flaky": 0,
+    "failing": 0
+  },
+  "ideas": 18,
+  "attempts": 50,
+  "rejections_by_stage": {
+    "done": 45,
+    "patch": 3
+  },
+  "tasks": [
+    {
+      "task_id": "zod-compact-error-formatting",
+      "title": "Add compactError output formatting helper",
+      "category": "output-format",
+      "difficulty": "easy",
+      "attempts": 1,
+      "fail_to_pass_count": 5,
+      "pass_to_pass_count": 5130,
+      "mutation_score": 1.0
+    },
+    {
+      "task_id": "zod-parse-abort-early-option",
+      "title": "Add abortEarly option to parse configurations",
+      "category": "new-option",
+      "difficulty": "easy",
+      "attempts": 1,
+      "fail_to_pass_count": 4,
+      "pass_to_pass_count": 5130,
+      "mutation_score": 1.0
+    }
+  ],
+  "harbor": [
+    {
+      "task_id": "zod-compact-error-formatting",
+      "nop_reward": 0.0,
+      "oracle_reward": 1.0,
+      "valid": true
+    },
+    {
+      "task_id": "zod-parse-abort-early-option",
+      "nop_reward": 0.0,
+      "oracle_reward": 1.0,
+      "valid": true
+    }
+  ],
+  "llm": {
+    "gemini": {
+      "calls": 53,
+      "cache_hits": 1,
+      "cache_misses": 52,
+      "prompt_tokens": 1444827,
+      "completion_tokens": 102059,
+      "model": "gemini-2.5-flash"
+    },
+    "nvidia": {
+      "calls": 0,
+      "cache_hits": 0,
+      "cache_misses": 0,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "model": "minimaxai/minimax-m3.1-flash"
+    }
+  },
+  "wall_clock_sec": 4859
+}

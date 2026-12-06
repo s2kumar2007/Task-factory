@@ -1,0 +1,15 @@
+diff --git a/src/click/globals.py b/src/click/globals.py
+--- a/src/click/globals.py
++++ b/src/click/globals.py
+@@ -48,7 +48,10 @@
+ 
+ def pop_context() -> None:
+     """Removes the top level from the stack."""
+-    _local.stack.pop()
++    try:
++        _local.stack.pop()
++    except (AttributeError, IndexError) as e:
++        raise RuntimeError("There is no active click context to pop.") from e
+ 
+ 
+ def resolve_color_default(color: bool | None = None) -> bool | None:

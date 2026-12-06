@@ -1,0 +1,12 @@
+diff --git a/src/click/utils.py b/src/click/utils.py
+--- a/src/click/utils.py
++++ b/src/click/utils.py
+@@ -619,7 +619,7 @@
+ 
+         try:
+             matches = glob(arg, recursive=glob_recursive)
+-        except re.error:
++        except (re.error, OSError):
+             matches = []
+ 
+         if not matches:

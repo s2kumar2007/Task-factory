@@ -1,0 +1,122 @@
+{
+  "repository": "open-source-parsers/jsoncpp",
+  "language": "C++",
+  "test_runner": "CMake + ctest",
+  "release_tag": "1.9.8",
+  "base_commit": "8519b8381f3c741ad1421f88237b1deda0b11412",
+  "baseline": {
+    "total": 130,
+    "stable_pass": 130,
+    "flaky": 0,
+    "failing": 0
+  },
+  "ideas": 9,
+  "attempts": 19,
+  "rejections_by_stage": {
+    "patch": 5,
+    "done": 8
+  },
+  "tasks": [
+    {
+      "task_id": "jsoncpp-value-recursive-merge",
+      "title": "Add Value::merge method for recursive object merging",
+      "category": "new-api",
+      "difficulty": "medium",
+      "attempts": 1,
+      "fail_to_pass_count": 6,
+      "pass_to_pass_count": 130,
+      "mutation_score": 0.5
+    },
+    {
+      "task_id": "jsoncpp-value-as-bool-string-coercion",
+      "title": "Strict string coercion rules for Value::asBool",
+      "category": "behaviour-change",
+      "difficulty": "easy",
+      "attempts": 2,
+      "fail_to_pass_count": 3,
+      "pass_to_pass_count": 130,
+      "mutation_score": 1.0
+    },
+    {
+      "task_id": "jsoncpp-value-take-member",
+      "title": "Add Value::take method to extract and remove object members",
+      "category": "new-api",
+      "difficulty": "medium",
+      "attempts": 2,
+      "fail_to_pass_count": 7,
+      "pass_to_pass_count": 130,
+      "mutation_score": 1.0
+    },
+    {
+      "task_id": "jsoncpp-reader-max-string-length",
+      "title": "Add maxStringLength validation limit to CharReaderBuilder",
+      "category": "validation-rule",
+      "difficulty": "easy",
+      "attempts": 2,
+      "fail_to_pass_count": 3,
+      "pass_to_pass_count": 130,
+      "mutation_score": 0.0
+    },
+    {
+      "task_id": "jsoncpp-value-diff-tree",
+      "title": "Add Value::diff method to generate structural differences",
+      "category": "interaction",
+      "difficulty": "medium",
+      "attempts": 2,
+      "fail_to_pass_count": 5,
+      "pass_to_pass_count": 130,
+      "mutation_score": 0.8
+    }
+  ],
+  "harbor": [
+    {
+      "task_id": "jsoncpp-value-recursive-merge",
+      "nop_reward": 0.0,
+      "oracle_reward": 1.0,
+      "valid": true
+    },
+    {
+      "task_id": "jsoncpp-value-as-bool-string-coercion",
+      "nop_reward": 0.0,
+      "oracle_reward": 1.0,
+      "valid": true
+    },
+    {
+      "task_id": "jsoncpp-value-take-member",
+      "nop_reward": 0.0,
+      "oracle_reward": 1.0,
+      "valid": true
+    },
+    {
+      "task_id": "jsoncpp-reader-max-string-length",
+      "nop_reward": 0.0,
+      "oracle_reward": 1.0,
+      "valid": true
+    },
+    {
+      "task_id": "jsoncpp-value-diff-tree",
+      "nop_reward": 0.0,
+      "oracle_reward": 1.0,
+      "valid": true
+    }
+  ],
+  "llm": {
+    "gemini": {
+      "calls": 20,
+      "cache_hits": 4,
+      "cache_misses": 16,
+      "prompt_tokens": 372305,
+      "completion_tokens": 33095,
+      "model": "gemini-2.5-flash"
+    },
+    "nvidia": {
+      "calls": 0,
+      "cache_hits": 0,
+      "cache_misses": 0,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "model": "minimaxai/minimax-m3.1-flash"
+    }
+  },
+  "wall_clock_sec": 969
+}

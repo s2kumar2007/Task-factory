@@ -1,0 +1,44 @@
+schema_version = "1.4"
+base_commit = "8519b8381f3c741ad1421f88237b1deda0b11412"
+source = "https://github.com/open-source-parsers/jsoncpp"
+artifacts = []
+
+[task]
+name = "coding-task-factory/jsoncpp-value-diff-tree"
+version = "1.0.0"
+description = "Add Value::diff method to generate structural differences"
+keywords = ["jsoncpp", "interaction", "feature-development", "c++"]
+
+[metadata]
+repository = "open-source-parsers/jsoncpp"
+repository_url = "https://github.com/open-source-parsers/jsoncpp"
+base_commit = "8519b8381f3c741ad1421f88237b1deda0b11412"
+release_tag = "1.9.8"
+license = "MIT (or Public Domain where recognised)"
+language = "C++"
+test_runner = "CMake + ctest"
+task_type = "feature-development"
+category = "interaction"
+difficulty = "medium"
+target_files = ["include/json/value.h", "src/lib_json/json_value.cpp"]
+fail_to_pass_count = 5
+pass_to_pass_count = 130
+mutation_score = 0.8
+generator = "coding-task-factory"
+generator_provider = "gemini"
+generator_model = "gemini-2.5-flash"
+
+[verifier]
+timeout_sec = 1800.0
+environment_mode = "shared"
+
+[agent]
+timeout_sec = 3600.0
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 1800.0
+os = "linux"
+cpus = 2
+memory_mb = 4096
+workdir = "/app"
