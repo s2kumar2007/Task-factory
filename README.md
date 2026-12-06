@@ -7,7 +7,7 @@ the main pipeline, and TypeScript (zod) and C++ (jsoncpp) through the multi-lang
 Every task is a folder with `prompt.md` / `instruction.md` (requirements), `solution.patch` (reference solution), `test_task.py` (automated tests), `metadata.json`, and `task.toml` (SWE-bench-style metadata),
 and every saved task has passed three hard validation gates plus flakiness, mutation and interface checks.
 The project also benchmarks models on the tasks (Pass@1) and produces a static HTML report as evidence that the tasks are
-**different** (diversity table), **reliable** (gates, flakiness, mutation score, failure analysis) and **repeatable** (seeded; two runs give identical output).
+**different** (diversity table), **reliable** (gates, flakiness, mutation score, failure analysis) and **repeatable** (seeded runs, cached LLM replies).
 
 ## Quick start without the terminal
 
@@ -62,12 +62,12 @@ tests in the task's own Docker image (`--network none`), not guessed.
 
 Generation funnel over all runs: 33 candidates → 7 passed every gate → 2 removed in manual review (a near-duplicate of
 another task, and a non-portable Windows-only rewrite) → 5 submitted. Benchmark (Pass@1 on the 5 tasks):
-`gemini-2.5-flash` 1.00, mock-strong 0.80, mock-medium 0.80, mock-weak 0.60 (mock models only exercise the harness).
+`gemini-2.5-flash` 1.00 (5/5).
 
 **Tools and models used:** Python 3.11 pipeline (this repo); LLM `gemini-2.5-flash` (Google Gemini API) writes task
 instructions, reference patches and tests, and repairs rejected candidates; pytest 9.0.2 (pinned from click's `uv.lock`);
 Docker; Harbor 0.25.0 (`nop` / `oracle` agents) for validation; mutation testing via this repo's own AST mutator
-(`src/mutator.py`); benchmark agents: mock models by default, any `provider:model` with `eval --models`.
+(`src/mutator.py`); benchmark agents: any `provider:model` with `eval --models`.
 
 Validation evidence is committed in `output/click/results/`: `harbor_validation.json` (5/5 valid, nop 0.0 / oracle 1.0,
 Harbor 0.25.0 in Docker), `eval.json`, `generation_log.json`, `run_summary.json` and `report.html` with its charts.
@@ -129,7 +129,7 @@ Models: `gemini-2.5-flash` wrote and repaired all jsoncpp and zod tasks (fallbac
 
 ```bash
 pytest -q                                     # full test suite (project + sample repo)
-python main.py run-all --seed 42              # end-to-end mock run -> tasks/, results/report.html
+python main.py run-all --seed 42              # end-to-end run -> tasks/, results/report.html
 python main.py demo                           # <60s live validation proof (base fail -> patch pass -> regression -> removed fail)
 ```
 Or simply launch the web UI (`start.bat` / `./start.sh` / `python main.py ui`) and follow the steps: Repository Setup → Generate Tasks → Saved Tasks → Results & Benchmark.
@@ -141,7 +141,7 @@ flowchart LR
     R[(repos/sample-shop-api)] --> AN[Analyzer<br/>AST index + baseline pytest]
     AN -->|usable modules| GA[Track A generator<br/>feature / edge-case bundle]
     AN -->|usable modules| GB[Track B generator<br/>AST bug injection + bug report]
-    LLM{{src/llm.py<br/>mock / Gemini / Groq / DeepSeek / NVIDIA}} --> GA
+    LLM{{src/llm.py<br/>Gemini / Groq / DeepSeek / NVIDIA}} --> GA
     LLM --> GB
     GA --> V
     GB --> V
@@ -173,7 +173,7 @@ flowchart LR
 | `src/pipeline.py` | generate -> validate -> repair -> filter -> save, funnel bookkeeping |
 | `src/evaluator.py` | Model benchmark and Pass@1 |
 | `src/report.py` | PNG charts and `results/report.html` |
-| `src/llm.py`, `src/mock_library.py` | The single LLM wrapper, and the offline mock provider's canned answers |
+| `src/llm.py` | The single LLM wrapper for all providers |
 | `src/schemas.py` | Pydantic models (strict validation of all LLM JSON) and settings |
 | `repos/sample-shop-api/` | Sample source codebase: a small shop (cart, pricing, inventory, orders, users), 36 passing tests |
 | `repos/text-utils/` | Second fixture repo (`src/` layout, `text_utils` package, 22 passing tests) proving repo-agnostic operation |
@@ -201,8 +201,7 @@ python main.py run-all --seed 42
 ```
 
 This empties `tasks/`, `results/` and `logs/`, then generates 10 tasks per track, validates them (with repair), saves the survivors,
-benchmarks three simulated models, writes `results/report.html` and prints a summary. It needs **no API keys** (default provider: `mock`).
-It takes about two minutes on one CPU.
+benchmarks the configured models, writes `results/report.html` and prints a summary.
 
 ### Commands
 
@@ -210,13 +209,13 @@ It takes about two minutes on one CPU.
 python main.py analyze  --repo repos/sample-shop-api        # index + baseline tests (--repo overrides settings.yaml)
 python main.py generate --track A|B|both --n 10 --seed 42   # generate, validate, repair, save to tasks/ (--repo, --no-cache)
 python main.py validate --task tasks/<task_id>              # re-run all gates and checks on a saved task (--repo)
-python main.py eval     --models mock-weak,mock-strong      # Pass@1 -> results/eval.json (--repo, --no-cache)
+python main.py eval     --models gemini:gemini-2.5-flash    # Pass@1 -> results/eval.json (--repo, --no-cache)
 python main.py report                                       # charts + results/report.html (incl. failure analysis)
 python main.py run-all  --seed 42                           # everything above in one go (--repo, --n, --no-cache)
 python main.py demo     [--task <id>]                       # fast live validation proof (<60s, no LLM calls)
 python main.py export-tasks --layout swebench --out exported/ # SWE-bench JSONL + folders
 python main.py list-models --provider nvidia                # list models via GET /v1/models
-python main.py check-hardcoding                             # verify src/ has no repo-specific strings outside mock_library.py
+python main.py check-hardcoding                             # verify src/ has no repo-specific strings
 python main.py factory --repo zod,jsoncpp                   # multi-language Harbor tasks (Docker + real LLM; --fresh, --no-harbor)
 pytest                                                      # project tests + the sample repo's own tests
 ```
@@ -230,9 +229,9 @@ The workflow is split into clear steps, each with a "continue" button to the nex
 1. **Repository Setup:** paste a GitHub URL or local path (+ optional branch/tag/SHA) or use a quick pick, then **Run preflight checks**. Each check (resolve/clone, size, Python files, tests, dependencies, baseline suite, usable modules) is shown as a pass/fail row.
 2. **Generate Tasks:** choose tracks, tasks per track, Track B bug-injection mode, seed and "start fresh"; a summary card shows repo, preflight status, model and sandbox. Generation runs in a background thread with a live stage stepper (Preflight → Generate → Validate → Report), progress, ETA, live log and **Cancel**.
 3. **Saved Tasks:** filter/search the bank and inspect any task (instruction, solution patch, injected bug, hidden tests, metadata) and run the 4-step **validation proof** live (base fails → patch passes → existing suite passes → reverse patch fails).
-4. **Results & Benchmark:** validation funnel chart, "why candidates failed" table, Pass@1 benchmark for any model specs (mock or real), downloads (`report.html`, `tasks.zip`), SWE-bench JSONL export, publish to `docs/`, and a full report preview.
+4. **Results & Benchmark:** validation funnel chart, "why candidates failed" table, Pass@1 benchmark for any model specs, downloads (`report.html`, `tasks.zip`), SWE-bench JSONL export, publish to `docs/`, and a full report preview.
 
-The sidebar holds the model provider (Mock for offline runs, or Gemini / Groq / DeepSeek / NVIDIA with an API key saved to the git-ignored `.env`), sandbox mode, validation depth (Fast: 2 flakiness runs, 3 mutants; Standard: 3 runs, 10 mutants) and environment status.
+The sidebar holds the model provider (Gemini / Groq / DeepSeek / NVIDIA, with an API key saved to the git-ignored `.env`), sandbox mode, validation depth (Fast: 2 flakiness runs, 3 mutants; Standard: 3 runs, 10 mutants) and environment status.
 UI choices (provider, model, repo, sandbox, run options) are remembered across reloads in the git-ignored `.cache/ui_prefs.json`. Theme: `.streamlit/config.toml`.
 
 ### Run on any GitHub repository
@@ -266,10 +265,10 @@ Run `python main.py demo` (or `--task <id>`) to see Innodata's validation proof 
 
 * **Full-file fallback (Track A):** LLMs are instructed to prefer `solution_files` (`{"<path>": "<complete new file>"}`) over raw unified diffs (`solution_patch`), and `src/generator.py` builds clean unified diffs via `make_diff` (rejecting paths outside the repo or inside `tests/`/`test/`). Both `solution_files` and `solution_patch` are accepted.
 * **Multi-file tasks (Track A):** `cross-module-feature` and `refactor-with-behavior` automatically include related callers/callees from `RepoIndex` and allow multi-file `solution_files` edits (scored higher in `estimate_difficulty`).
-* **LLM bug injector (Track B):** `generation.track_b_mode` (`ast` | `llm` | `mixed`, default `mixed`) supports AST mutations and LLM-injected single-function logic bugs (validated to parse, import cleanly, and modify only one function; `bug_origin` recorded in `metadata.json`, `task.toml`, and `report.html`). Mock provider falls back to `ast`.
+* **LLM bug injector (Track B):** `generation.track_b_mode` (`ast` | `llm` | `mixed`, default `mixed`) supports AST mutations and LLM-injected single-function logic bugs (validated to parse, import cleanly, and modify only one function; `bug_origin` recorded in `metadata.json`, `task.toml`, and `report.html`).
 * **Import-aware prompt context:** Track A prompts include directly imported repo modules and related existing test names, capped at `generation.max_prompt_chars` (default `24000`) while always keeping the target file in full.
 * **Disk response cache:** `HTTPProvider` caches replies in `.cache/llm/` keyed by SHA-256 of `(provider, model, system, user, temperature)` (no API keys or headers are stored). Controlled by `llm.cache: true` in `config/settings.yaml`, `LLM_CACHE=0`, or `--no-cache`.
-* **Measured difficulty & separated report sections:** `eval` computes `measured_difficulty` across evaluated real models (`0 solved = hard`, `all = easy`, else `medium`) and `report.html` separates **Mock provider results** from **Real model results** (showing `"No real-model run yet"` when none exist).
+* **Measured difficulty & separated report sections:** `eval` computes `measured_difficulty` across evaluated real models (`0 solved = hard`, `all = easy`, else `medium`) and `report.html` shows **Real model results** in their own section (showing `"No real-model run yet"` when none exist).
 * **Run summary:** `results/run_summary.json` and `report.html` record per-provider/model LLM calls, cache hits/misses, prompt/completion tokens, optional `llm.price_per_1m_tokens` cost estimate, and wall-clock stage timings.
 * **Export to SWE-bench JSONL & configurable layout:** `package_layout` in `config/settings.yaml` controls task filenames (`instruction.md`, `prompt.md`, `solution.patch`, `test_task.py`, `metadata.json`, `task.toml`, `bug.patch`), and `python main.py export-tasks --layout swebench --out exported/` exports `tasks.jsonl` with `FAIL_TO_PASS` and `PASS_TO_PASS` test IDs.
 * **Repo-agnostic analyzer & CLI:** Supports `src/` and flat layouts, `tests/` or `test/` directories, and `--repo` on `analyze`, `generate`, `validate`, `eval`, `run-all`, `demo`, and `export-tasks`. Difficulty estimation uses the repo's discovered top-level `packages`.
@@ -280,14 +279,13 @@ All calls go through `src/llm.py`. Provider and keys come from the environment (
 
 | Provider | Env API key | Example `--models` spec / default model |
 |---|---|---|
-| `mock` | *(none)* | `mock` (offline deterministic library) |
 | `gemini` | `GEMINI_API_KEY` | `gemini:gemini-2.5-flash` |
 | `groq` | `GROQ_API_KEY` | `groq:llama-3.3-70b-versatile` |
 | `deepseek` | `DEEPSEEK_API_KEY` | `deepseek:deepseek-chat` |
 | `nvidia` | `NVIDIA_API_KEY` | `nvidia:nvidia/nemotron-3.5-lightning-30b-a3b` |
 
 ```bash
-export LLM_PROVIDER=groq                   # mock | gemini | groq | deepseek | nvidia
+export LLM_PROVIDER=groq                   # gemini | groq | deepseek | nvidia
 export GROQ_API_KEY=...                    # or GEMINI_API_KEY / DEEPSEEK_API_KEY / NVIDIA_API_KEY
 export LLM_MODEL=llama-3.3-70b-versatile   # optional (overrides default model)
 python main.py list-models --provider nvidia
@@ -295,7 +293,7 @@ python main.py generate --track both --n 10 --seed 42
 python main.py eval --models groq:llama-3.3-70b-versatile,nvidia:nvidia/nemotron-3.5-lightning-30b-a3b
 ```
 
-The real-provider code paths are covered by unit tests with a fake HTTP transport; they could not be run against the live APIs in the environment this was built in.
+Gemini was used live for every task in this repository. The Groq, DeepSeek and NVIDIA code paths are covered by unit tests with a fake HTTP transport.
 
 ## The two tracks
 
@@ -337,36 +335,10 @@ Because a missing function normally makes a test fail with `ImportError`/`Attrib
 
 **Diversity filter.** A task is rejected if another saved task has the same target files and category, or if the TF-IDF cosine similarity of the prompt texts exceeds 0.8.
 
-**Reproducibility.** Task ids are deterministic (`<track>-<module>-<type>-s<seed>`), all random choices use seeded RNGs, the mock provider is deterministic, and the sandbox pins `PYTHONHASHSEED`.
-Running `python main.py run-all --seed 42` twice produced byte-identical task files, identical gate results (apart from wall-clock timings), the same funnel and an identical `results/eval.json`.
-
-## Results (`python main.py run-all --seed 42`, **MOCK** provider)
-
-> **MOCK provenance:** All numbers below were produced with `provider: mock` (`mock/mock`) and simulated benchmark models (`mock-weak`, `mock-medium`, `mock-strong`), not a real LLM. Real-LLM runs require setting `LLM_PROVIDER` and API keys.
-
-Funnel (candidates that survive each stage, after repairs):
-
-| generated | gate 1 | gate 2 | gate 3 | flaky / mutation / interface | saved |
-|---|---|---|---|---|---|
-| 20 | 19 | 19 | 19 | 19 | **18** |
-
-* 9 Track A + 9 Track B tasks, 6 target files, 9 task types (`new-helper`, `edge-case`, `validation`, `behavior-change`, `cross-module-feature`, and four bug kinds), difficulties easy 11 / medium 4 / hard 3.
-* Not saved: one task that kept failing Gate 1 after 2 repair attempts (a simulated unrepairable model mistake), and one Track B bug rejected as a near-duplicate (TF-IDF similarity 1.00 with another bug in the same function).
-* The healer ran 7 times: 5 repairs succeeded (always-passing test, import error, patch that did not apply, ...), 2 attempts failed on the unrepairable task.
-* Every saved task passed the flakiness check (3 identical runs). Average mutation score **0.96** over the 17 tasks that have mutable code (one-line wrappers such as `return pricing.subtotal(...)` have no mutation sites and are not scored).
-
-Pass@1 of the three simulated models (one attempt per task, hidden tests plus regression suite):
-
-| Model | Pass@1 | easy | medium | hard | Track A | Track B |
-|---|---|---|---|---|---|---|
-| mock-strong | 0.94 (17/18) | 1.00 | 1.00 | 0.67 | 1.00 | 0.89 |
-| mock-medium | 0.83 (15/18) | 0.91 | 0.50 | 1.00 | 0.78 | 0.89 |
-| mock-weak | 0.44 (8/18) | 0.55 | 0.50 | 0.00 | 0.33 | 0.56 |
-
-`results/report.html` (self-contained, charts embedded) contains the funnel, the diversity table (type x difficulty x files), the Pass@1 chart and the list of tasks.
-`results/` is git-ignored; regenerate it with `python main.py run-all --seed 42`. The generated bank in `tasks/` is committed as evidence.
+**Reproducibility.** Task ids are deterministic (`<track>-<module>-<type>-s<seed>`), all random choices use seeded RNGs, LLM replies are cached on disk (`.cache/llm/`), and the sandbox pins `PYTHONHASHSEED`.
 
 ## Limitations
+
 * **Only Gemini has been used live.** The Groq, DeepSeek and NVIDIA providers are written against their documented APIs and tested with a fake transport; they are configured as fallbacks but no task so far was produced by them.
 * **Small benchmark.** Pass@1 is measured on 5 click tasks with one real model, so it shows the harness works rather than ranking models. Difficulty labels are heuristics (changed lines, files, modules touched), refined by `eval` only where real models were run.
 * **Harbor on Windows runs in a container.** The native Harbor CLI crashes on Windows, so `harbor.runner: auto` runs Harbor 0.25.0 in the `docker/harbor-runner` image, driving the host Docker daemon.
