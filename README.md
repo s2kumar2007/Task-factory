@@ -1,7 +1,9 @@
 # coding-task-factory
 
 **Innodata AI Hackathon, Challenge 01: Coding Task Factory.**
-A reusable pipeline that turns an existing Python codebase into realistic, *validated* coding tasks.
+A reusable pipeline that turns an existing codebase into realistic, *validated* coding tasks: Python repositories through
+the main pipeline, and TypeScript (zod) and C++ (jsoncpp) through the multi-language factory
+(see [Multi-language factory](#multi-language-factory-zod-and-jsoncpp)).
 Every task is a folder with `prompt.md` / `instruction.md` (requirements), `solution.patch` (reference solution), `test_task.py` (automated tests), `metadata.json`, and `task.toml` (SWE-bench-style metadata),
 and every saved task has passed three hard validation gates plus flakiness, mutation and interface checks.
 The project also benchmarks models on the tasks (Pass@1) and produces a static HTML report as evidence that the tasks are
@@ -66,6 +68,62 @@ another task, and a non-portable Windows-only rewrite) → 5 submitted. Benchmar
 instructions, reference patches and tests, and repairs rejected candidates; pytest 9.0.2 (pinned from click's `uv.lock`);
 Docker; Harbor 0.25.0 (`nop` / `oracle` agents) for validation; mutation testing via this repo's own AST mutator
 (`src/mutator.py`); benchmark agents: mock models by default, any `provider:model` with `eval --models`.
+
+Validation evidence is committed in `output/click/results/`: `harbor_validation.json` (5/5 valid, nop 0.0 / oracle 1.0,
+Harbor 0.25.0 in Docker), `eval.json`, `generation_log.json`, `run_summary.json` and `report.html` with its charts.
+
+## Multi-language factory: zod and jsoncpp
+
+`python main.py factory` builds Harbor 0.25 task packages for the other two allowed repositories. Everything is built and
+tested inside Docker, in each task's own environment image. Language profiles live in `src/polyglot/profiles.py`, the
+pipeline in `src/polyglot/factory.py`.
+
+| Repository | Language / tests | Release | Base commit |
+|---|---|---|---|
+| `colinhacks/zod` | TypeScript / vitest | `v4.5.4` | `e8e206fa33ac5fe7ce20a2beb12d57b1cb3df653` |
+| `open-source-parsers/jsoncpp` | C++ / CMake + ctest | `1.9.8` | `8519b8381f3c741ad1421f88237b1deda0b11412` |
+
+Pipeline per repository:
+
+1. **resolve:** clone at the release tag and record the full 40-character commit.
+2. **baseline:** build the environment image and run the existing suite twice. Tests that pass both times become `pass_to_pass` candidates.
+3. **ideate:** the LLM reads an outline of the source tree and proposes distinct feature or behaviour-change ideas.
+4. **implement:** for each idea, the LLM writes `instruction.md`, the reference solution (exact search/replace edits) and the tests.
+5. **validate:** at least 3 feature tests must fail on the base commit and pass with the solution, and no stable existing test may break. Failure logs go back to the LLM (repair loop).
+6. **novelty:** identifiers the solution introduces must not already exist upstream.
+7. **mutation and flakiness:** broken variants of the solution must be caught by the feature tests, and a re-run must give the same result.
+8. **export:** write the Harbor package, then run `harbor run` with `nop` (expect 0.0) and `oracle` (expect 1.0).
+
+```bash
+python main.py factory --repo zod,jsoncpp            # 5 tasks per repo (--n), Gemini with fallback providers
+python main.py factory --repo jsoncpp --no-harbor    # skip the nop/oracle runs
+python main.py factory --repo zod --fresh            # ignore the previous run's accepted tasks and discarded ideas
+```
+
+A rerun resumes by default: it reuses tasks the previous run accepted and skips ideas it already discarded (both read
+from `output/<repo>/logs/factory.jsonl`). Use `--fresh` to start over. Outputs go to `output/<repo>/tasks/` and
+`output/<repo>/harbor_tasks/`. Other options: `--ideas`, `--repairs`, `--workers`, `--mutants`, `--seed`, `--provider`,
+`--model` and `--fallback`.
+
+**jsoncpp** (130 existing tests, all stable; 9 ideas, 19 attempts): 5 tasks, all valid in Harbor (nop 0.0 / oracle 1.0).
+
+| Task | What the agent must build | Difficulty | fail-to-pass |
+|---|---|---|---|
+| `jsoncpp-reader-max-string-length` | `CharReaderBuilder` setting that rejects over-long strings | easy | 3 |
+| `jsoncpp-value-as-bool-string-coercion` | `Value::asBool()` reads `"true"`/`"false"` strings correctly instead of treating any non-empty string as true | easy | 3 |
+| `jsoncpp-value-diff-tree` | method that computes the structural difference between two `Json::Value`s | medium | 5 |
+| `jsoncpp-value-recursive-merge` | recursive merge of two JSON objects | medium | 6 |
+| `jsoncpp-value-take-member` | `Value::take(key, default)` removes a member from an object and returns it | medium | 7 |
+
+**zod** (5,130 existing tests, all stable; a run is still in progress): 3 tasks so far.
+
+| Task | What the agent must build | Difficulty | fail-to-pass | Harbor |
+|---|---|---|---|---|
+| `zod-compact-error-formatting` | `compactError` helper next to `flattenError` / `formatError` / `treeifyError` | easy | 5 | valid |
+| `zod-parse-abort-early-option` | option to stop object/array validation at the first issue | easy | 4 | valid |
+| `zod-string-trim-option` | trim option on string schemas | easy | 7 | pending |
+
+Models: `gemini-2.5-flash` wrote and repaired all jsoncpp and zod tasks (fallback providers were configured but not used).
 
 ## How a judge can verify in 3 commands
 
@@ -159,6 +217,7 @@ python main.py demo     [--task <id>]                       # fast live validati
 python main.py export-tasks --layout swebench --out exported/ # SWE-bench JSONL + folders
 python main.py list-models --provider nvidia                # list models via GET /v1/models
 python main.py check-hardcoding                             # verify src/ has no repo-specific strings outside mock_library.py
+python main.py factory --repo zod,jsoncpp                   # multi-language Harbor tasks (Docker + real LLM; --fresh, --no-harbor)
 pytest                                                      # project tests + the sample repo's own tests
 ```
 
@@ -192,6 +251,7 @@ Run `python main.py publish-report` (or click **Publish static report** in the R
 
 ### Safety notes
 - Generated tests and patches always execute inside the sandbox (`Docker --network none` when available, otherwise temp dir + subprocess), never directly on your working repo.
+- Sandboxed test runs get an empty stdin (`stdin=DEVNULL`), so a test that reads input fails fast instead of hanging the web UI's validation proof.
 - Git clones disable hooks (`core.hooksPath=/dev/null`), disable submodule recursion, reject credentials in URLs, and enforce `repo_source.allowed_hosts` and `max_repo_mb`.
 - Session API keys entered in the UI live only in `st.session_state` in memory and are scrubbed from job logs, cache, and reports. Hosting a public generator without authentication is not recommended.
 
@@ -308,13 +368,14 @@ Pass@1 of the three simulated models (one attempt per task, hidden tests plus re
 
 ## Limitations
 
-* **The shipped numbers use a mock LLM.** Task content comes from a library of 14 hand-written feature specs and 20 bug-report probes; the "models" in the benchmark are simulations that know the reference patch and solve tasks with a difficulty-dependent probability. They prove that the pipeline, gates and benchmark work end to end, and that the benchmark separates strong from weak solvers, not how good any real model is. With only 3 to 4 medium/hard tasks the per-difficulty numbers are noisy (mock-medium beats mock-strong on hard by chance).
-* **Real providers are untested live.** Gemini/Groq/DeepSeek support is written against their documented REST APIs and tested with a fake transport only. Real models will fail more often at the gates, which is what the healer is for.
-* **Docker was not available where this was built.** The Docker path is implemented and covered by a test that is skipped without Docker; all runs here used the local fallback (temp dir + subprocess, network namespace, memory limit).
-* **One small source repo** (about 340 lines). The tasks are small; difficulty is a heuristic (changed lines, files, modules touched by the tests), not a measured solve rate.
+* **The default `run-all` numbers use a mock LLM.** On the sample repo, task content comes from a library of 14 hand-written feature specs and 20 bug-report probes; the "models" in the benchmark are simulations that know the reference patch and solve tasks with a difficulty-dependent probability. They prove that the pipeline, gates and benchmark work end to end, not how good any real model is. The click, zod and jsoncpp tasks were generated by a real model (`gemini-2.5-flash`).
+* **Only Gemini has been used live.** The Groq, DeepSeek and NVIDIA providers are written against their documented APIs and tested with a fake transport; they are configured as fallbacks but no task so far was produced by them.
+* **Small benchmark.** Pass@1 is measured on 5 click tasks with one real model, so it shows the harness works rather than ranking models. Difficulty labels are heuristics (changed lines, files, modules touched), refined by `eval` only where real models were run.
+* **Harbor on Windows runs in a container.** The native Harbor CLI crashes on Windows, so `harbor.runner: auto` runs Harbor 0.25.0 in the `docker/harbor-runner` image, driving the host Docker daemon.
+* **The full click suite is slow on a busy machine.** The web UI's validation proof runs all of click's existing tests, which takes about 30 seconds on an idle machine and a few minutes under load.
 * **Mutation score is a proxy.** Equivalent mutants cannot be killed, so a perfect score is not expected; the threshold is 0.5.
 * Track B reports are symptom-level but still name the public API used in the examples; the injected bugs are single-site.
 
 ## Future work
 
-Language adapters (JS/TS, Go, Java, Rust) alongside the Python-only AST/pytest pipeline; several real repositories; measured difficulty from large-scale real model solve rates; pass@k with sampling; Docker image with a pre-warmed pytest cache for faster validation; richer task types (performance, multi-file bugs).
+More language profiles (Go, Java, Rust) next to the existing Python, TypeScript and C++ ones; zod and jsoncpp tasks in the web UI; measured difficulty from large-scale real model solve rates; pass@k with sampling; Docker image with a pre-warmed pytest cache for faster validation; richer task types (performance, multi-file bugs).
