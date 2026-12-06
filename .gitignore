@@ -12,3 +12,7 @@ logs/
 .venv-harbor/
 output/*/harbor_jobs/
 output/*/work/
+
+# Local agent skill links (point into the local Python install)
+.claude/
+.agents/
