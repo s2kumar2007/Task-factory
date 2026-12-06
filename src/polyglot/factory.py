@@ -265,7 +265,17 @@ def outline(repo: Path, p: Profile, max_chars: int = 60000) -> str:
     return out[:max_chars]
 
 
-def ideate(llm: "FallbackLLM | LLMClient", repo: Path, p: Profile, commit: str, n: int, echo: Echo = print) -> List[Dict[str, Any]]:
+def ideate(llm: "FallbackLLM | LLMClient", repo: Path, p: Profile, commit: str, n: int, echo: Echo = print,
+           avoid: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    avoid_txt = ""
+    if avoid:
+        lines = "\n".join(f"- {a.get('slug', '')}: {a.get('title', '')}" for a in avoid)
+        avoid_txt = f"""
+These ideas were already tried; propose DIFFERENT ones (other functions, other behaviour):
+{lines}
+Several earlier ideas failed because the tests did not match the implementation. Prefer smaller, sharply specified
+features whose expected results are easy to compute exactly.
+"""
     readme = ""
     for name in ("README.md", "packages/zod/README.md"):
         if (repo / name).exists():
@@ -287,7 +297,7 @@ Propose {n} feature tasks. Requirements for EACH idea:
 - Precisely specified observable behaviour, including edge cases and error behaviour.
 Variation across the set (this is checked): the ideas must differ in behaviour, rules or interactions, not just names.
 Use each category at most twice: {', '.join(CATEGORIES)}. No two ideas may change the same function or method.
-
+{avoid_txt}
 Return JSON: {{"ideas": [{{"slug": "kebab-case-id", "title": "...", "category": "<one of the categories>",
 "target_files": ["<path from the list>", ...], "behaviour": "precise description of the new behaviour, API signature, edge cases",
 "why_realistic": "one sentence"}}]}}"""
@@ -738,6 +748,7 @@ class FactoryConfig:
     seed: int = 42
     harbor_validate: bool = True
     org: str = "coding-task-factory"
+    resume: bool = True
 
 
 class Factory:
@@ -757,9 +768,42 @@ class Factory:
                 fh.write(json.dumps(kw) + "\n")
 
     # ---------------------------------------------------------------- one idea -> one task (or None)
+    def _load_previous(self) -> None:
+        """Resume support: reuse tasks accepted by an earlier run, skip ideas it already discarded."""
+        self.prev_accepted: Dict[str, Dict[str, Any]] = {}
+        self.prev_discarded: set = set()
+        if not self.cfg.resume:
+            return
+        log = self.out / "logs" / "factory.jsonl"
+        if log.exists():
+            for line in log.read_text(encoding="utf-8").splitlines():
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("ok") is False and (e.get("attempt") == self.cfg.max_repairs
+                                             or e.get("stage") in ("llm", "novelty", "flaky", "resumed-discard")):
+                    self.prev_discarded.add(e.get("task"))
+        for meta_f in sorted((self.out / "tasks").glob("*/metadata.json")):
+            tdir, pkg = meta_f.parent, self.out / "harbor_tasks" / meta_f.parent.name / "tests"
+            try:
+                meta = json.loads(meta_f.read_text(encoding="utf-8"))
+                self.prev_accepted[meta["task_id"]] = {
+                    "task_id": meta["task_id"], "meta": meta,
+                    "instruction_md": (tdir / "instruction.md").read_text(encoding="utf-8"),
+                    "patch": (tdir / "solution.patch").read_text(encoding="utf-8"),
+                    "test_code": (tdir / self.p.feature_file).read_text(encoding="utf-8"),
+                    "f2p": _read_json(pkg / "fail_to_pass.json", []), "p2p": _read_json(pkg / "pass_to_pass.json", [])}
+            except (OSError, ValueError, KeyError):
+                continue
+        self.prev_discarded -= set(self.prev_accepted)
+
     def build_task(self, idea: Dict[str, Any], env: Env, repo: Path, stable: Sequence[str],
                    upstream: Optional[Path]) -> Optional[Dict[str, Any]]:
         p, task_id = self.p, f"{self.p.key}-{idea['slug']}"
+        if task_id in self.prev_discarded or task_id in self.prev_accepted:
+            self.echo(f"  [{task_id}] skipped: already handled in the previous run")
+            return None
         system, user = implement_prompt(repo, p, idea)
         bundle: Dict[str, Any] = {}
         history: List[Dict[str, Any]] = []
@@ -829,7 +873,13 @@ class Factory:
         p, cfg = self.p, self.cfg
         for sub in ("tasks", "harbor_tasks", "harbor_jobs", "results", "logs", "work"):
             (self.out / sub).mkdir(parents=True, exist_ok=True)
+        self._load_previous()
+        if self.prev_accepted or self.prev_discarded:
+            self.echo(f"  resume: {len(self.prev_accepted)} accepted task(s) reused, "
+                      f"{len(self.prev_discarded)} discarded idea(s) skipped")
         (self.out / "logs" / "factory.jsonl").write_text("", encoding="utf-8")
+        for tid in sorted(self.prev_discarded):                        # keep the record for the next resume
+            self._event(task=tid, stage="resumed-discard", ok=False)
         self.echo(f"== {p.owner_name} ({p.language}, {p.test_runner}) ==")
         repo, commit = resolve_repo(p, self.echo)
         self.echo(f"  base commit {commit} (tag {p.ref})")
@@ -845,8 +895,14 @@ class Factory:
         self.echo(f"  {len(ideas)} distinct ideas: " + "; ".join(f"{i['slug']} [{i['category']}]" for i in ideas))
 
         accepted: List[Dict[str, Any]] = []
-        queue = list(ideas)
         cat_count: Dict[str, int] = {}
+        for tid in sorted(self.prev_accepted)[:cfg.n_tasks]:          # resume: earlier accepted tasks count first
+            task = self.prev_accepted[tid]
+            accepted.append(task)
+            cat_count[task["meta"]["category"]] = cat_count.get(task["meta"]["category"], 0) + 1
+            self.echo(f"  [{tid}] reused from the previous run (already validated)")
+        queue = [i for i in ideas if f"{p.key}-{i['slug']}" not in self.prev_accepted]
+        rounds = 0
         with cf.ThreadPoolExecutor(max_workers=cfg.workers) as pool:
             running: Dict[cf.Future, Dict[str, Any]] = {}
 
@@ -877,9 +933,13 @@ class Factory:
                     queue.clear()
                 submit_next()
                 if not running and len(accepted) < cfg.n_tasks and not queue:
-                    self.echo(f"  {len(accepted)}/{cfg.n_tasks} tasks so far; asking for more ideas ...")
+                    rounds += 1
+                    if rounds > 3:
+                        self.echo("  [warn] 3 extra ideation rounds used; finishing with what is accepted")
+                        break
+                    self.echo(f"  {len(accepted)}/{cfg.n_tasks} tasks so far; asking for more ideas (round {rounds}) ...")
                     try:
-                        more = ideate(self.llm, repo, p, commit, cfg.n_ideas, self.echo)
+                        more = ideate(self.llm, repo, p, commit, cfg.n_ideas, self.echo, avoid=ideas)
                     except (LLMError, FactoryError) as exc:
                         self.echo(f"  [warn] no further ideas ({str(exc)[:200]}); finishing with what is accepted")
                         more = []

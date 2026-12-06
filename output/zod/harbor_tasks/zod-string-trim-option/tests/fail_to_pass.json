@@ -1,0 +1,9 @@
+[
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > src/v4/classic/tests/task-feature.test.ts string trim option z.coerce.string({ trim: true }) trims coerced strings",
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > src/v4/classic/tests/task-feature.test.ts string trim option z.string({ trim: true }) fails validation if trimmed string violates constraints",
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > src/v4/classic/tests/task-feature.test.ts string trim option z.string({ trim: true }) trims leading and trailing whitespace",
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > src/v4/classic/tests/task-feature.test.ts string trim option z.string({ trim: true }) works with validation checks (e.g. min length)",
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > string trim option z.string({ trim: true }) fails validation if trimmed string violates constraints",
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > string trim option z.string({ trim: true }) trims leading and trailing whitespace",
+  "packages/zod/src/v4/classic/tests/task-feature.test.ts > string trim option z.string({ trim: true }) works with validation checks (e.g. min length)"
+]

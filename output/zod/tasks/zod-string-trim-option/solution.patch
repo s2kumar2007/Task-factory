@@ -1,0 +1,49 @@
+diff --git a/packages/zod/src/v4/core/api.ts b/packages/zod/src/v4/core/api.ts
+--- a/packages/zod/src/v4/core/api.ts
++++ b/packages/zod/src/v4/core/api.ts
+@@ -58,15 +58,23 @@
+ > = Params<T, NonNullable<T["_zod"]["isst"] | T["_zod"]["issc"]>, "type" | "checks" | "error" | "check" | AlsoOmit>;
+ 
+ // String
+-export type $ZodStringParams = TypeParams<schemas.$ZodString<string>, "coerce">;
++export type $ZodStringParams = TypeParams<schemas.$ZodString<string>, "coerce"> & {
++  trim?: boolean;
++};
+ // @__NO_SIDE_EFFECTS__
+ export function _string<T extends schemas.$ZodString>(
+   Class: util.SchemaClass<T>,
+   params?: string | $ZodStringParams
+ ): T {
+-  return new Class({
+-    type: "string",
+-    ...util.normalizeParams(params),
++  const norm = util.normalizeParams(params) as any;
++  const checks = norm.checks ? [...norm.checks] : [];
++  if (norm.trim) {
++    checks.unshift(_trim());
++  }
++  return new Class({
++    type: "string",
++    ...norm,
++    checks,
+   });
+ }
+ 
+@@ -75,10 +83,16 @@
+   Class: util.SchemaClass<T>,
+   params?: string | $ZodStringParams
+ ): T {
++  const norm = util.normalizeParams(params) as any;
++  const checks = norm.checks ? [...norm.checks] : [];
++  if (norm.trim) {
++    checks.unshift(_trim());
++  }
+   return new Class({
+     type: "string",
+     coerce: true,
+-    ...util.normalizeParams(params),
++    ...norm,
++    checks,
+   });
+ }
+ 

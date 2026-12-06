@@ -200,7 +200,8 @@ def cmd_factory(args, settings: Settings) -> int:
             clients.append(LLMClient(provider, model or None, cache=not args.no_cache))
         llm = FallbackLLM(clients)
         cfg = FactoryConfig(n_tasks=args.n or 5, n_ideas=args.ideas, max_repairs=args.repairs, workers=args.workers,
-                            mutants=args.mutants, seed=args.seed, harbor_validate=not args.no_harbor)
+                            mutants=args.mutants, seed=args.seed, harbor_validate=not args.no_harbor,
+                            resume=not (args.no_cache or args.fresh))
         try:
             summaries[key] = Factory(profile, llm, cfg, resolve("output")).run()
         except (FactoryError, LLMError) as exc:
@@ -391,6 +392,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="comma-separated provider:model list tried when the primary LLM fails (quota, network)")
     p.add_argument("--no-harbor", action="store_true", help="skip the harbor nop/oracle runs")
     p.add_argument("--no-cache", action="store_true", help="disable the LLM disk cache")
+    p.add_argument("--fresh", action="store_true",
+                   help="do not reuse tasks accepted / ideas discarded by the previous factory run")
     p.add_argument("--click-mode", choices=["validate", "regenerate"], default="validate",
                    help="click: re-validate the saved tasks with Harbor (default) or regenerate them from scratch")
     sub.add_parser("ui", help="launch the Streamlit web interface")

@@ -1,0 +1,67 @@
+{
+  "task_id": "zod-string-trim-option",
+  "title": "Automatic string trimming option",
+  "category": "new-option",
+  "idea": {
+    "behaviour": "Add a `trim: true` configuration property to string schema parameter objects (`Params`) which automatically strips leading and trailing whitespace from input strings prior to validation.",
+    "category": "new-option",
+    "slug": "string-trim-option",
+    "target_files": [
+      "packages/zod/src/v4/core/api.ts"
+    ],
+    "title": "Automatic string trimming option",
+    "why_realistic": "Users frequently want to sanitize form inputs by trimming whitespace without chaining an explicit `.transform()` call."
+  },
+  "repository": "colinhacks/zod",
+  "base_commit": "e8e206fa33ac5fe7ce20a2beb12d57b1cb3df653",
+  "release_tag": "v4.5.4",
+  "language": "TypeScript",
+  "test_runner": "vitest",
+  "target_files": [
+    "packages/zod/src/v4/core/api.ts"
+  ],
+  "difficulty": "easy",
+  "attempts": 2,
+  "repaired": true,
+  "history": [
+    {
+      "attempt": 0,
+      "stage": "done",
+      "ok": false,
+      "problem": "2 of 8 feature tests fail WITH the solution applied: ['packages/zod/src/v4/classic/tests/task-feature.test.ts > src/v4/classic/tests/task-feature.test.ts string trim option z.coerced.string({ trim: true }) trims coerced strings', 'packages/zod/src/v4/classic/tests/task-feature.test.ts > string trim option z.coerced.string({ trim: true }) trims coerced strings']",
+      "f2p": 6,
+      "seconds": 228
+    },
+    {
+      "attempt": 1,
+      "stage": "done",
+      "ok": true,
+      "problem": "",
+      "f2p": 7,
+      "seconds": 184
+    }
+  ],
+  "fail_to_pass_count": 7,
+  "pass_to_pass_count": 5130,
+  "mutation_score": 1.0,
+  "mutation": {
+    "flaky_tests": [],
+    "rerun_ok": true,
+    "mutants": [
+      {
+        "id": "m1",
+        "mutation": "packages/zod/src/v4/core/api.ts: `export type $ZodStringParams = TypeParams<schemas.$ZodString<string>, ` -> `export type $ZodStringParams = TypeParams<schemas.$ZodString<string>=,`",
+        "killed": true,
+        "how": "feature test failed"
+      }
+    ],
+    "mutation_score": 1.0
+  },
+  "novelty": {
+    "checked": true,
+    "new_identifiers": [],
+    "found_upstream": []
+  },
+  "provider": "gemini",
+  "model": "gemini-2.5-flash"
+}
