@@ -281,7 +281,7 @@ Source files you may modify, with the public names they declare:
 
 Propose {n} feature tasks. Requirements for EACH idea:
 - A new feature or a deliberate behaviour change that does not exist yet (check the names above). Not a bug fix.
-- Realistic for this library's users; a maintainer could accept it.
+- Realistic for people who depend on this library; a maintainer could accept it.
 - Implementable by changing 20-200 lines in 1-3 of the listed source files (no new dependencies, no build-system changes).
 - Fully testable with deterministic {p.test_runner} tests through the public API (no network, files, clocks or randomness).
 - Precisely specified observable behaviour, including edge cases and error behaviour.
