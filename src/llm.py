@@ -28,7 +28,7 @@ DEFAULT_MODELS = {
     "gemini": "gemini-2.5-flash",
     "groq": "openai/gpt-oss-120b",
     "deepseek": "deepseek-chat",
-    "nvidia": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "nvidia": "minimaxai/minimax-m3.1-flash",
 }
 OPENAI_STYLE_URLS = {
     "groq": "https://api.groq.com/openai/v1/chat/completions",
